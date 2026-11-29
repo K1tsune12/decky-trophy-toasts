@@ -1765,6 +1765,8 @@ def load_card(a, screen_w, screen_h):
 
     GROUP_M = max(110.0, 90.0 * S)                    # room for outer glows
 
+    glass = bool(flags.get("glass"))
+
     def render_at(cr, el, ox, oy):
         """Draw the card + every effect at time el (ms), card top-left at (ox, oy).
         Shared by the live window and the --dump-dir harness, so a dumped frame is
@@ -1781,7 +1783,13 @@ def load_card(a, screen_w, screen_h):
             cr.translate(lcx, lcy)
             cr.scale(sc, sc)
             cr.translate(-lcx, -lcy)
-        cr.rectangle(-GROUP_M, -GROUP_M, card_w + 2 * GROUP_M, card_h + 2 * GROUP_M)
+        if glass:
+            # gamescope blurs the game behind every visible pixel of ours, so with the
+            # glass on nothing may be drawn outside the card: outer glows and edge
+            # lights would drag the blur out with them (and make it pulse along).
+            _rrect_path(cr, 0, 0, card_w, card_h, disp_radius)
+        else:
+            cr.rectangle(-GROUP_M, -GROUP_M, card_w + 2 * GROUP_M, card_h + 2 * GROUP_M)
         cr.clip()
         cr.push_group()
         draw_card(cr, el)
@@ -1827,7 +1835,7 @@ def load_card(a, screen_w, screen_h):
     return types.SimpleNamespace(
         card_w=card_w, card_h=card_h, margin=margin, ui_k=ui_k, S=S, group_m=GROUP_M,
         render_at=render_at, tm=tm, exit_ms=exit_ms, dur_ms=float(a.dur_ms),
-        glass=bool(flags.get("glass")))
+        glass=glass)
 
 
 def read_spec(path):
