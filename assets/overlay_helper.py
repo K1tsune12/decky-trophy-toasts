@@ -1773,44 +1773,12 @@ def load_card(a, screen_w, screen_h):
     GROUP_M = max(110.0, 90.0 * S)                    # room for outer glows
 
     glass = bool(flags.get("glass"))
-    # Alpha above this makes gamescope blur the game behind the pixel (its
-    # conditional blur triggers at 5% coverage); stay just under it outside the card.
-    LIGHT_A = 11
-    LIGHT_TABLE = bytes(min(i, LIGHT_A) for i in range(256))
-
-    light = {"surf": None, "m": 0}
-    LIGHT_K = 0.5                                     # the outer glow is soft: half res
-
-    def light_outer(el):
-        """The card + effects at half resolution with EVERY alpha cut under
-        gamescope's blur threshold, i.e. pure (premultiplied) light. Painted only
-        OUTSIDE the card: gamescope blends overlays as colour + game * (1 - alpha),
-        so the outer glow still adds its light over the game, but only the card
-        itself is opaque enough to get the frosted blur behind it. Half resolution
-        and one byte-translate keep it cheap; the card itself is drawn normally."""
-        if light["surf"] is None:
-            m = int(math.ceil(GROUP_M))
-            sw = int(math.ceil((card_w + 2 * m) * LIGHT_K)) + 1
-            sh = int(math.ceil((card_h + 2 * m) * LIGHT_K)) + 1
-            light.update(surf=cairo.ImageSurface(cairo.FORMAT_ARGB32, sw, sh), m=m)
-        surf, m = light["surf"], light["m"]
-        c2 = cairo.Context(surf)
-        c2.set_operator(cairo.OPERATOR_CLEAR)
-        c2.paint()
-        c2.set_operator(cairo.OPERATOR_OVER)
-        c2.scale(LIGHT_K, LIGHT_K)
-        c2.translate(m, m)
-        draw_card(c2, el)
-        surf.flush()
-        mv = surf.get_data()
-        buf = bytearray(mv)
-        buf[3::4] = buf[3::4].translate(LIGHT_TABLE)
-        mv[:] = buf
-        surf.mark_dirty()
-        pat = cairo.SurfacePattern(surf)
-        pat.set_filter(cairo.FILTER_BILINEAR)
-        pat.set_matrix(cairo.Matrix(xx=LIGHT_K, yy=LIGHT_K, x0=m * LIGHT_K, y0=m * LIGHT_K))
-        return pat
+    # gamescope blurs the game behind every pixel of ours above 5% coverage. The glow
+    # pulses and the edge light runs, so on their own they would make the blurred area
+    # grow and shrink. A faint fixed "skirt" under the card (just over that threshold,
+    # as big as the glow ever gets) keeps the blurred area the same the whole time.
+    SKIRT_M = 20.0 * S
+    SKIRT_A = 0.06
 
     def render_at(cr, el, ox, oy):
         """Draw the card + every effect at time el (ms), card top-left at (ox, oy).
@@ -1830,35 +1798,19 @@ def load_card(a, screen_w, screen_h):
             cr.translate(-lcx, -lcy)
         cr.rectangle(-GROUP_M, -GROUP_M, card_w + 2 * GROUP_M, card_h + 2 * GROUP_M)
         cr.clip()
-        outer = None
+        cr.push_group()
         if glass:
-            # The card itself, drawn as usual but only inside its shape ...
-            cr.save()
-            _rrect_path(cr, 0, 0, card_w, card_h, disp_radius)
-            cr.clip()
-            cr.push_group()
-            draw_card(cr, el)
-            grp = cr.pop_group()
-            cr.restore()
-            # ... and everything outside it as pure light (see light_outer).
-            if abs(rx) < 0.05:
-                outer = light_outer(el)
-        else:
-            cr.push_group()
-            draw_card(cr, el)
-            grp = cr.pop_group()
+            # the skirt takes the card's fade like everything else, so make up for
+            # the whole-card opacity to stay over the blur threshold
+            _rrect_path(cr, -SKIRT_M, -SKIRT_M, card_w + 2 * SKIRT_M, card_h + 2 * SKIRT_M,
+                        disp_radius + SKIRT_M)
+            cr.set_source_rgba(0, 0, 0, min(1.0, SKIRT_A / max(0.2, card_opacity)))
+            cr.fill()
+        draw_card(cr, el)
+        grp = cr.pop_group()
 
         def paint_group(alpha, operator):
             cr.set_operator(operator)
-            if outer is not None:
-                cr.save()
-                cr.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
-                cr.rectangle(-GROUP_M, -GROUP_M, card_w + 2 * GROUP_M, card_h + 2 * GROUP_M)
-                _rrect_path(cr, 0, 0, card_w, card_h, disp_radius)
-                cr.clip()
-                cr.set_source(outer)
-                cr.paint_with_alpha(alpha)
-                cr.restore()
             if abs(rx) < 0.05:
                 cr.set_source(grp)
                 cr.paint_with_alpha(alpha)
