@@ -1766,6 +1766,55 @@ def load_card(a, screen_w, screen_h):
     GROUP_M = max(110.0, 90.0 * S)                    # room for outer glows
 
     glass = bool(flags.get("glass"))
+    # Alpha above this makes gamescope blur the game behind the pixel (its
+    # conditional blur triggers at 5% coverage); stay just under it outside the card.
+    LIGHT_A = 11
+    LIGHT_TABLE = bytes(min(i, LIGHT_A) for i in range(256))
+
+    def light_group(el):
+        """The card + effects, with every pixel OUTSIDE the card turned into pure
+        light: same (premultiplied) colour, alpha cut under gamescope's blur threshold.
+        gamescope blends overlays as premultiplied, colour + game * (1 - alpha), so
+        the outer glow still adds its light over the game, but only the card itself
+        is opaque enough to get the frosted blur behind it. Byte-slice operations,
+        so it stays cheap at 30 fps."""
+        m = int(math.ceil(GROUP_M))
+        sw, sh = int(math.ceil(card_w)) + 2 * m, int(math.ceil(card_h)) + 2 * m
+        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, sw, sh)
+        c2 = cairo.Context(surf)
+        c2.translate(m, m)
+        draw_card(c2, el)
+        surf.flush()
+        stride = surf.get_stride()
+        mv = surf.get_data()
+        buf = bytearray(mv)
+        rad = max(0.0, min(disp_radius, card_w / 2.0, card_h / 2.0))
+        top, bot = m, m + int(round(card_h))
+        x0c, x1c = m, m + int(round(card_w))
+        # rows above and below the card: all light
+        if top > 0:
+            buf[3:top * stride:4] = buf[3:top * stride:4].translate(LIGHT_TABLE)
+        if bot < sh:
+            buf[bot * stride + 3:sh * stride:4] = buf[bot * stride + 3:sh * stride:4].translate(LIGHT_TABLE)
+        for y in range(top, min(bot, sh)):
+            # the card's span on this row (rounded corners narrow it)
+            cy = y - top + 0.5
+            inset = 0.0
+            if rad > 0.0:
+                d = rad - cy if cy < rad else (cy - (card_h - rad) if cy > card_h - rad else 0.0)
+                if d > 0.0:
+                    inset = rad - math.sqrt(max(0.0, rad * rad - d * d))
+            xa, xb = x0c + int(math.ceil(inset)), x1c - int(math.ceil(inset))
+            row = y * stride
+            if xa > 0:
+                buf[row + 3:row + xa * 4:4] = buf[row + 3:row + xa * 4:4].translate(LIGHT_TABLE)
+            if xb < sw:
+                buf[row + xb * 4 + 3:row + sw * 4:4] = buf[row + xb * 4 + 3:row + sw * 4:4].translate(LIGHT_TABLE)
+        mv[:] = buf
+        surf.mark_dirty()
+        pat = cairo.SurfacePattern(surf)
+        pat.set_matrix(cairo.Matrix(x0=m, y0=m))   # card coords -> surface pixels
+        return pat
 
     def render_at(cr, el, ox, oy):
         """Draw the card + every effect at time el (ms), card top-left at (ox, oy).
@@ -1783,17 +1832,14 @@ def load_card(a, screen_w, screen_h):
             cr.translate(lcx, lcy)
             cr.scale(sc, sc)
             cr.translate(-lcx, -lcy)
-        if glass:
-            # gamescope blurs the game behind every visible pixel of ours, so with the
-            # glass on nothing may be drawn outside the card: outer glows and edge
-            # lights would drag the blur out with them (and make it pulse along).
-            _rrect_path(cr, 0, 0, card_w, card_h, disp_radius)
-        else:
-            cr.rectangle(-GROUP_M, -GROUP_M, card_w + 2 * GROUP_M, card_h + 2 * GROUP_M)
+        cr.rectangle(-GROUP_M, -GROUP_M, card_w + 2 * GROUP_M, card_h + 2 * GROUP_M)
         cr.clip()
-        cr.push_group()
-        draw_card(cr, el)
-        grp = cr.pop_group()
+        if glass:
+            grp = light_group(el)
+        else:
+            cr.push_group()
+            draw_card(cr, el)
+            grp = cr.pop_group()
 
         def paint_group(alpha, operator):
             cr.set_operator(operator)
