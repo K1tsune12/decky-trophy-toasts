@@ -8,11 +8,11 @@
 // value. It is pre-warmed per app on game launch — together with the achievement
 // icons — so an unlock shows instantly and complete even when the Deck is offline.
 
-import { t } from './i18n';
+import { rarityLine, t } from './i18n';
 import { ensureFont, fetchWithTimeout, prewarmIcons, rarityFromDisk, rarityToDisk } from './offline';
 import { checkOverlay, clearOverlayQueue, enqueueOverlay, isOverlayHealthy, overlayDebug, refreshDisplay, renderCardDebug } from './overlay';
 import { buildOpts, resolveLook } from './presets';
-import { AchSettings, getSettings } from './settings';
+import { AchSettings, getSettings, saveSettings } from './settings';
 import { SoundPlayer } from './sound';
 import { ToastData, ToastOptions, ToastWindow, renderPreviewHtml } from './toastWindow';
 
@@ -43,9 +43,6 @@ function extractAchievements(res: any): any[] {
   return [];
 }
 
-function fmtPct(pct: number): string {
-  return pct < 0.1 ? '<0.1' : pct.toFixed(1);
-}
 
 interface Resolved { strID?: string; name: string; icon?: string; flAchieved?: number; desc?: string }
 
@@ -141,6 +138,8 @@ export class AchievementWatcher {
       simulate: (rare: boolean) => this.simulate(!!rare),
       preview: (style: any) => this.preview(style || {}),
       currentGame: () => this.currentGame(),
+      settings: () => getSettings(),
+      save: (patch: Partial<AchSettings>) => saveSettings(patch),
       overlayDebug: (rare: boolean) => {
         const s = getSettings();
         const pct = rare ? 2.3 : 47.5;
@@ -352,7 +351,7 @@ export class AchievementWatcher {
     const rare = typeof pct === 'number' && isFinite(pct) ? pct < s.rareThreshold : false;
     if (!rare && !s.showForCommon) { this.soundFallback(); return; }
 
-    const data = this.toData(ach.name, ach.icon, pct, ach.desc);
+    const data = this.toData(ach.name, ach.icon, pct, ach.desc, rare);
     const opts = this.opts(rare, s, appid);
     // Queue for the over-game overlay (composites above the running game); multiple
     // unlocks play one at a time, in order. If the overlay can't show it, fall back to
@@ -398,13 +397,14 @@ export class AchievementWatcher {
     return { strID: pID, name: pName || t('toast.unlocked'), icon: pImg, flAchieved: p?.flAchieved };
   }
 
-  private toData(name: string, icon: string | undefined, pct: number | undefined, description?: string): ToastData {
+  private toData(name: string, icon: string | undefined, pct: number | undefined, description?: string, rare?: boolean): ToastData {
+    const isRare = rare ?? (typeof pct === 'number' && pct < getSettings().rareThreshold);
     return {
       name,
       icon,
       pct,
       description: description || undefined,
-      rarityText: typeof pct === 'number' && isFinite(pct) ? t('toast.rarity', { pct: fmtPct(pct) }) : undefined,
+      rarityText: typeof pct === 'number' && isFinite(pct) ? rarityLine(pct, isRare) : undefined,
     };
   }
 

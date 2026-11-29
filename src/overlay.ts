@@ -15,7 +15,7 @@ import { call } from '@decky/api';
 import { ensureFont, iconDataUri } from './offline';
 import { getSettings } from './settings';
 import { defaultAmbient, defaultFx, getFont, getTheme, resolveAccent, resolveFontStack, resolveFxColor } from './themes';
-import { ToastData, ToastOptions, renderCaptureParts } from './toastWindow';
+import { ToastData, ToastOptions, iconFitRange, renderCaptureParts } from './toastWindow';
 
 // Rasterization oversampling (crisp when enlarged): 2x on the Deck's own screen, 3x
 // when the output is big (dock / TV) and the card gets scaled up by the helper.
@@ -62,6 +62,7 @@ const FX_IDS = [
   'sparkles', 'stars', 'confetti',                        // particles
   'accentbar', 'comet', 'stamp', 'glint', 'shockwave', 'flash', 'blooddrip', // flair
   'bloodrain', // particles (confetti-style blood drops) — kept last to preserve encoding
+  'waterdrip', 'waterrain', // flair + particles (water); appended, same reason
 ];
 const AMB_IDS = ['flow', 'hue', 'pulse', 'flow-pulse', 'breathe'];
 // Entrance animations, in the exact order of ANIMATIONS in themes.ts. The chosen
@@ -212,6 +213,7 @@ async function renderCardInner(data: ToastData, opts: ToastOptions): Promise<Car
     const card = host.querySelector('#card') as HTMLElement | null;
     const cardwrap = host.querySelector('.cardwrap') as HTMLElement | null;
     if (!card || !cardwrap) return null;
+    fitIcon(host, d, opts);
     const w = card.offsetWidth;
     const h = card.offsetHeight;
     if (!w || !h) return null;
@@ -291,6 +293,28 @@ async function renderCardInner(data: ToastData, opts: ToastOptions): Promise<Car
   }
 }
 
+/** With a description (row layouts) the icon stays square and as tall as the text
+ *  block, like the toast window's own script does; set inline so it is part of the
+ *  serialized card. A couple of passes: a bigger icon narrows the text. */
+function fitIcon(host: HTMLElement, data: ToastData, opts: ToastOptions): void {
+  if (!opts.showDescription || !data.description || opts.layout === 'centered') return;
+  const txt = host.querySelector('.txt') as HTMLElement | null;
+  if (!txt) return;
+  const [min, max] = iconFitRange(opts.layout);
+  let last = 0;
+  for (let i = 0; i < 4; i++) {
+    const h = Math.round(Math.max(min, Math.min(max, txt.offsetHeight)));
+    if (Math.abs(h - last) < 2) break;
+    last = h;
+    host.querySelectorAll('.ic').forEach((el) => {
+      const e = el as HTMLElement;
+      e.style.setProperty('width', `${h}px`, 'important');
+      e.style.setProperty('height', `${h}px`, 'important');
+      if (e.classList.contains('ph')) e.style.setProperty('font-size', `${Math.round(h * 0.58)}px`, 'important');
+    });
+  }
+}
+
 const ANCHORS = new Set([
   'top-left', 'top-center', 'top-right',
   'bottom-left', 'bottom-center', 'bottom-right', 'center',
@@ -300,6 +324,19 @@ const ANCHORS = new Set([
 function offsetOf(v: unknown): number {
   const n = Number(v);
   return Number.isFinite(n) ? Math.max(-1280, Math.min(1280, Math.round(n))) : 0;
+}
+
+/** Where a toast goes: the Custom position starts from the center of the screen
+ *  and is moved by the offsets; the fixed positions ignore the offsets. Also which
+ *  way a stack grows (automatic: away from the screen edge it sits at). */
+function placeOf(opts: ToastOptions): { anchor: string; ox: number; oy: number; dir: 'down' | 'up' | 'center' } {
+  if (opts.position === 'custom') {
+    const oy = offsetOf(opts.offsetY);
+    const dir = opts.stackDir === 'down' || opts.stackDir === 'up' ? opts.stackDir : oy > 0 ? 'up' : 'down';
+    return { anchor: 'center', ox: offsetOf(opts.offsetX), oy, dir };
+  }
+  const anchor = ANCHORS.has(opts.position) ? opts.position : 'top-center';
+  return { anchor, ox: 0, oy: 0, dir: stackDirOf(opts) };
 }
 
 function animFor(animId: string): 'slide' | 'fade' {
@@ -314,12 +351,12 @@ function displaySize(w: number, h: number, scalePct?: number): { w: number; h: n
 }
 
 async function pushOverlay(card: Card, opts: ToastOptions): Promise<boolean> {
-  const anchor = ANCHORS.has(opts.position) ? opts.position : 'top-center';
+  const pl = placeOf(opts);
   const size = displaySize(card.w, card.h, opts.overlayScale);
   const res: any = await call(
-    'show_overlay', card.png, anchor, 28,
+    'show_overlay', card.png, pl.anchor, 28,
     size.w, size.h, Math.max(2000, opts.durationMs), animFor(opts.animId),
-    opts.autoDisplayScale !== false, offsetOf(opts.offsetX), offsetOf(opts.offsetY),
+    opts.autoDisplayScale !== false, pl.ox, pl.oy,
   );
   if (res && res.ok === false) {
     console.error('[trophy-toasts] show_overlay backend error', res.error);
@@ -335,6 +372,7 @@ let processing = false;
 // The toast on screen right now: when it came up and when it should leave.
 let current: { shownAt: number; endAt: number } | null = null;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const dlog = (msg: string) => { if (getSettings().debug) console.log(`[trophy-toasts] ${msg}`); };
 const EXIT_MS = 340;           // the helper's exit animation (CSS kf_out)
 // From launch to the helper's first frame on screen (python + GTK start-up, measured
 // on a Deck). The sound and the queue clock start then, not at launch.
@@ -418,13 +456,20 @@ const STACK_EDGE = 8;                       // a stack keeps this far from the s
 // Unlocks that arrive together come in one after another, this far apart, so each
 // card gets its own entrance and its own sound (all at once, the sounds pile up).
 const STACK_STAGGER_MS = 1200;
-interface StackItem extends QueueItem { card?: Card | null; }
+interface StackItem extends QueueItem { card?: Card | null; waitLogged?: boolean; }
 interface OnScreen { id: string; h: number; shownAt: number; endAt: number; natural: number; leaving: number; }
 const stackQueue: StackItem[] = [];
 const onScreen: OnScreen[] = [];
 let stacking = false;
 let stackSeq = 0;
 let lastStackedAt = 0;
+let groupSize = 0;   // cards shown since the screen was last empty
+
+/** Most cards on screen at once (the setting, never above what fits: MAX_STACK). */
+function stackLimit(): number {
+  const n = Math.floor(Number(getSettings().maxOnScreen ?? MAX_STACK));
+  return n > 0 ? Math.min(n, MAX_STACK) : MAX_STACK;
+}
 
 function stackUsed(): number {
   return onScreen.reduce((sum, c, i) => sum + c.h + (i ? STACK_GAP : 0), 0);
@@ -432,6 +477,7 @@ function stackUsed(): number {
 
 /** Which way the stack grows for these options (mirrors the helper's stack_dir). */
 function stackDirOf(opts: ToastOptions): 'down' | 'up' | 'center' {
+  if (opts.position === 'custom') return placeOf(opts).dir;
   if (opts.stackDir === 'down' || opts.stackDir === 'up') return opts.stackDir;
   if (opts.position === 'center') return 'center';
   return opts.position.startsWith('bottom') ? 'up' : 'down';
@@ -441,11 +487,12 @@ function stackDirOf(opts: ToastOptions): 'down' | 'up' | 'center' {
  *  the way it grows. Mirrors the helper's layout in 1280x800 px, so a card is only
  *  sent when it fits and the helper never has to squeeze the stack. */
 function stackRoom(opts: ToastOptions, firstH: number): number {
-  const dir = stackDirOf(opts);
+  const pl = placeOf(opts);
+  const dir = pl.dir;
   if (dir === 'center') return STACK_SCREEN_H - 2 * 28;
-  const base = opts.position.startsWith('bottom') ? STACK_SCREEN_H - 28 - firstH
-    : opts.position === 'center' ? (STACK_SCREEN_H - firstH) / 2 : 28 + 12;
-  const y = Math.max(0, Math.min(STACK_SCREEN_H - firstH, base + offsetOf(opts.offsetY)));
+  const base = pl.anchor.startsWith('bottom') ? STACK_SCREEN_H - 28 - firstH
+    : pl.anchor === 'center' ? (STACK_SCREEN_H - firstH) / 2 : 28 + 12;
+  const y = Math.max(0, Math.min(STACK_SCREEN_H - firstH, base + pl.oy));
   return dir === 'down' ? STACK_SCREEN_H - STACK_EDGE - y : y + firstH - STACK_EDGE;
 }
 
@@ -485,16 +532,24 @@ async function runStack(): Promise<void> {
         // Rendered ahead (also during the stagger pause), so it shows on time. A render
         // already running elsewhere (the Studio's parity check) is waited out, not a failure.
         if (next.card === undefined && rendering) { await sleep(100); continue; }
-        if (next.card === undefined) next.card = await renderCard(next.data, next.opts);
+        if (next.card === undefined) {
+          const t0 = Date.now();
+          next.card = await renderCard(next.data, next.opts);
+          dlog(`stack: rendered in ${Date.now() - t0} ms (${next.card ? 'ok' : 'failed'}), ${onScreen.length} on screen, group ${groupSize}`);
+        }
         if (!next.card) {
           stackQueue.shift();
           try { next.onFail?.(); } catch { /* ignore */ }
           continue;
         }
         const size = displaySize(next.card.w, next.card.h, next.opts.overlayScale);
-        const room = onScreen.length < MAX_STACK
+        if (!onScreen.length) groupSize = 0;
+        // A full group finishes before the next one starts: the rest wait until the
+        // screen is clear, then come in together (a moment apart).
+        const room = groupSize < stackLimit() && onScreen.length < MAX_STACK
           && (!onScreen.length || stackUsed() + STACK_GAP + size.h <= stackRoom(next.opts, onScreen[0].h));
         if (!room) {
+          if (!next.waitLogged) { next.waitLogged = true; dlog(`stack: waiting (group ${groupSize}/${stackLimit()}, ${onScreen.length} on screen)`); }
           shortenStack();           // waiting for room: the ones on screen go sooner
         } else if (Date.now() - lastStackedAt >= STACK_STAGGER_MS) {
           stackQueue.shift();
@@ -511,15 +566,15 @@ async function runStack(): Promise<void> {
 
 async function showStacked(item: StackItem, card: Card, size: { w: number; h: number }): Promise<void> {
   const opts = item.opts;
-  const anchor = ANCHORS.has(opts.position) ? opts.position : 'top-center';
   const dur = Math.max(2000, opts.durationMs);
   stackSeq += 1;
   const id = `${Date.now().toString(36)}${stackSeq}`;
+  const pl = placeOf(opts);
   let res: any = null;
   try {
-    res = await call('stack_overlay', id, card.png, anchor, 28, size.w, size.h, dur,
-      animFor(opts.animId), opts.autoDisplayScale !== false, offsetOf(opts.offsetX), offsetOf(opts.offsetY),
-      opts.stackDir || 'auto');
+    res = await call('stack_overlay', id, card.png, pl.anchor, 28, size.w, size.h, dur,
+      animFor(opts.animId), opts.autoDisplayScale !== false, pl.ox, pl.oy,
+      pl.dir === 'center' ? 'auto' : pl.dir);
   } catch (e) {
     res = { ok: false, error: String(e) };
   }
@@ -537,6 +592,8 @@ async function showStacked(item: StackItem, card: Card, size: { w: number; h: nu
   if (onShow) setTimeout(() => { try { onShow(); } catch { /* ignore */ } }, delay);
   const shownAt = Date.now() + delay;
   onScreen.push({ id, h: size.h, shownAt, endAt: shownAt + dur, natural: shownAt + dur, leaving: 0 });
+  groupSize++;
+  dlog(`stack: shown ${id} for ${dur} ms (group ${groupSize}, ${onScreen.length} on screen)`);
   overlayHealthy = true;
   if (res.launched) {
     // A helper that died right after launch never showed anything.
@@ -556,8 +613,22 @@ async function showStacked(item: StackItem, card: Card, size: { w: number; h: nu
  *  stacked on screen together (the "several at once" setting).
  *  `onFail` runs for an item the overlay couldn't show (e.g. helper unavailable). */
 export function enqueueOverlay(data: ToastData, opts: ToastOptions, onFail?: () => void): void {
+  // Part of a burst (another toast is up or waiting): it lasts the user's "seconds per
+  // toast" too, the last one included, and the ones on screen are cut down to it.
+  const secs = getSettings().queueSeconds;
+  const burst = !!current || queue.length > 0 || stackQueue.length > 0 || onScreen.length > 0;
+  if (burst && secs > 0) {
+    opts = { ...opts, durationMs: Math.min(opts.durationMs, Math.max(2000, secs * 1000)) };
+    const now = Date.now();
+    for (const c of onScreen) {
+      if (c.leaving) continue;
+      const end = Math.max(c.shownAt + secs * 1000, now + 150);
+      if (end < c.endAt) c.endAt = end;
+    }
+  }
   if ((getSettings().multiMode === 'stack' || stacking) && !processing) {
     stackQueue.push({ data, opts, onFail });
+    dlog(`stack: queued (burst ${burst}, ${stackQueue.length} waiting, ${onScreen.length} on screen)`);
     void runStack();
     return;
   }
@@ -571,6 +642,7 @@ export function clearOverlayQueue(): void {
   queue.length = 0;
   stackQueue.length = 0;
   onScreen.length = 0;
+  groupSize = 0;
 }
 
 /** Stop the current over-game overlay. */

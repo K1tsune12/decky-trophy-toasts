@@ -9,11 +9,11 @@ import { useEffect, useMemo, useState } from 'react';
 import { FaArrowLeft, FaVolumeMute, FaVolumeUp } from 'react-icons/fa';
 
 import { Dropdown, LanguageSection, LookEditor, SoundSlotControls, useBuiltinSounds } from './components';
-import { t, tr, useLanguage } from './i18n';
+import { rarityLine, t, tr, useLanguage } from './i18n';
 import { Preset, allPresets, buildOpts, presetPatchTier, presetsForTier, tierLook } from './presets';
 import { ensureFont } from './offline';
 import { runtime } from './runtime';
-import { AchSettings, deleteCustomPreset, getSettings, importCustomPresets, saveMasterPreset, saveSettings, saveTierPreset, setDefaultPreset, setGamePreset } from './settings';
+import { AchSettings, deleteCustomPreset, getSettings, importCustomPresets, saveMasterPreset, saveSettings, saveTierPreset, setDefaultPreset, setGamePreset, updateCustomPreset } from './settings';
 import { LAYOUTS, POSITIONS, getTheme, resolveAccent } from './themes';
 import { ToastData, renderPreviewHtml } from './toastWindow';
 
@@ -48,7 +48,7 @@ function previewData(rare: boolean): ToastData {
     name: rare ? tr('toast.sampleRare') : tr('toast.sampleCommon'),
     pct,
     description: tr(rare ? 'toast.sampleDescRare' : 'toast.sampleDescCommon'),
-    rarityText: tr('toast.rarity', { pct: String(pct) }),
+    rarityText: rarityLine(pct, rare),
   };
 }
 
@@ -59,7 +59,13 @@ function presetSwatch(p: Preset): string {
   return `linear-gradient(135deg,${a},${b})`;
 }
 
-/** Short tag for a saved preset's scope. */
+/** The theme(s) a saved preset carries, so its row shows it holds the look too. */
+function presetLookTag(p: Preset): string {
+  const names = [p.common, p.rare].filter(Boolean).map((l) => getTheme(l!.theme).name);
+  const uniq = names.filter((n, i) => names.indexOf(n) === i);
+  return uniq.length ? ` · ${uniq.join(' / ')}` : '';
+}
+
 /** "♪ name" of the sound(s) a saved preset carries ('' if none). */
 function presetSoundTag(p: Preset): string {
   const name = (sl?: { enabled: boolean; path: string }) => {
@@ -88,6 +94,9 @@ export function TrophyStudio() {
   const [frameH, setFrameH] = useState(132);
   const [game, setGame] = useState<{ appid: number; name: string } | null>(null);
   const [presetName, setPresetName] = useState('');
+  const [editingId, setEditingId] = useState('');
+  // A game picked from the "games with their own preset" list (else the running one).
+  const [picked, setPicked] = useState<{ appid: number; name: string } | null>(null);
   const builtins = useBuiltinSounds();
 
   // Poll the currently-running game (for the per-game section).
@@ -125,6 +134,15 @@ export function TrophyStudio() {
   const applySaved = (p: Preset) => {
     setS(saveSettings({ ...presetPatchTier(p, false), ...presetPatchTier(p, true) }));
     bump();
+  };
+  const editing = editingId ? s.customPresets.find((p) => p.id === editingId) : undefined;
+  // Edit = load the preset into Personalize; Update writes the look back into it.
+  const startEdit = (p: Preset) => { applySaved(p); setEditingId(p.id); setPresetName(p.name); };
+  const cancelEdit = () => { setEditingId(''); setPresetName(''); };
+  const doUpdate = () => {
+    if (!editing) return;
+    setS(updateCustomPreset(editing.id, presetName, tierLook(s, false), tierLook(s, true)));
+    cancelEdit();
   };
   const doSave = (scope: 'common' | 'rare' | 'both') => {
     const nm = presetName.trim();
@@ -185,6 +203,8 @@ export function TrophyStudio() {
 
   const presets = allPresets();
   const overrides = Object.entries(s.gamePresets || {});
+  // The game being edited: one picked from the list below, else the running one.
+  const target = picked ?? game;
   const saved = [...s.customPresets].reverse();
   const presetLabel = (p: Preset) => (p.scope && p.scope !== 'both' ? `${p.name} [${presetScopeTag(p)}]` : p.name);
   const tierOptions = (rare: boolean) => [
@@ -251,6 +271,7 @@ export function TrophyStudio() {
         <Dropdown label={t('appearance.position')} disabled={!s.enabled} value={s.position}
           options={POSITIONS.map((p) => ({ data: p.id, label: t(`pos.${p.id}` as any) }))}
           onChange={(v) => update({ position: v })} />
+        {s.position === 'custom' ? (<>
         <PanelSectionRow>
           <SliderField label={t('behavior.offsetX')} description={t('behavior.offsetDesc')} disabled={!s.enabled}
             value={s.offsetX} min={-600} max={600} step={5} showValue onChange={(v) => update({ offsetX: v })} />
@@ -266,6 +287,7 @@ export function TrophyStudio() {
             </ButtonItem>
           </PanelSectionRow>
         ) : null}
+        </>) : null}
         <Dropdown label={t('appearance.layout')} disabled={!s.enabled} value={s.layout}
           options={LAYOUTS.map((l) => ({ data: l.id, label: t(`layout.${l.id}` as any) }))}
           onChange={(v) => { update({ layout: v }); bump(); }} />
@@ -318,23 +340,23 @@ export function TrophyStudio() {
             disabled={!s.enabled} value={s.rareThreshold} min={1} max={50} step={1} showValue
             onChange={(v) => update({ rareThreshold: v })} />
         </PanelSectionRow>
-        <Dropdown label={t('behavior.multi')} disabled={!s.enabled} value={s.multiMode}
+        <Dropdown label={t('behavior.stackDir')} disabled={!s.enabled} value={s.multiMode === 'queue' ? 'queue' : s.stackDir}
           options={[
-            { data: 'queue', label: t('behavior.multiQueue') },
-            { data: 'stack', label: t('behavior.multiStack') },
+            { data: 'auto', label: t('behavior.stackDirAuto') },
+            { data: 'down', label: t('behavior.stackDirDown') },
+            { data: 'up', label: t('behavior.stackDirUp') },
+            { data: 'queue', label: t('behavior.stackDirQueue') },
           ]}
-          onChange={(v) => update({ multiMode: v === 'stack' ? 'stack' : 'queue' })} />
-        <div style={{ fontSize: 12, opacity: 0.6, padding: '0 0 6px' }}>{t('behavior.multiDesc')}</div>
+          onChange={(v) => update(v === 'queue' ? { multiMode: 'queue' }
+            : { multiMode: 'stack', stackDir: v === 'down' || v === 'up' ? v : 'auto' })} />
+        <div style={{ fontSize: 12, opacity: 0.6, padding: '0 0 6px' }}>{t('behavior.stackDirDesc')}</div>
         {s.multiMode === 'stack' ? (
           <>
-            <Dropdown label={t('behavior.stackDir')} disabled={!s.enabled} value={s.stackDir}
-              options={[
-                { data: 'auto', label: t('behavior.stackDirAuto') },
-                { data: 'down', label: t('behavior.stackDirDown') },
-                { data: 'up', label: t('behavior.stackDirUp') },
-              ]}
-              onChange={(v) => update({ stackDir: v === 'down' || v === 'up' ? v : 'auto' })} />
-            <div style={{ fontSize: 12, opacity: 0.6, padding: '0 0 6px' }}>{t('behavior.stackDirDesc')}</div>
+            <PanelSectionRow>
+              <SliderField label={t('behavior.maxOnScreen')} description={t('behavior.maxOnScreenDesc')}
+                disabled={!s.enabled} value={s.maxOnScreen ?? 3} min={1} max={3} step={1} showValue
+                onChange={(v) => update({ maxOnScreen: v })} />
+            </PanelSectionRow>
             <PanelSectionRow>
               <ButtonItem layout="below" disabled={!s.enabled} onClick={testBurst}>{t('behavior.testBurst')}</ButtonItem>
             </PanelSectionRow>
@@ -379,19 +401,19 @@ export function TrophyStudio() {
         <PanelSectionRow>
           <div style={{ fontSize: 12, fontWeight: 700, opacity: 0.75, padding: '10px 0 0' }}>{t('studio.thisGame')}</div>
         </PanelSectionRow>
-        {game ? (
+        {target ? (
           <>
             <Dropdown
-              label={`${t('studio.tierCommon')} — ${game.name}`}
-              value={s.gamePresets?.[String(game.appid)]?.common ?? ''}
+              label={`${t('studio.tierCommon')} — ${target.name}`}
+              value={s.gamePresets?.[String(target.appid)]?.common ?? ''}
               options={tierOptions(false)}
-              onChange={(v) => setS(setGamePreset(game.appid, 'common', v))}
+              onChange={(v) => setS(setGamePreset(target.appid, 'common', v))}
             />
             <Dropdown
-              label={`${t('studio.tierRare')} — ${game.name}`}
-              value={s.gamePresets?.[String(game.appid)]?.rare ?? ''}
+              label={`${t('studio.tierRare')} — ${target.name}`}
+              value={s.gamePresets?.[String(target.appid)]?.rare ?? ''}
               options={tierOptions(true)}
-              onChange={(v) => setS(setGamePreset(game.appid, 'rare', v))}
+              onChange={(v) => setS(setGamePreset(target.appid, 'rare', v))}
             />
           </>
         ) : (
@@ -414,12 +436,23 @@ export function TrophyStudio() {
                   {t('studio.tierCommon')}: {presetNameById(g.common)} · {t('studio.tierRare')}: {presetNameById(g.rare)}
                 </div>
               </div>
-              <DialogButton
-                style={{ width: 110, minWidth: 110, height: 34 }}
-                onClick={() => { setGamePreset(appid, 'common', ''); setS(setGamePreset(appid, 'rare', '')); }}
-              >
-                {t('studio.remove')}
-              </DialogButton>
+              <Focusable style={{ display: 'flex', gap: 6, flex: '0 0 auto' }}>
+                <DialogButton
+                  style={{ width: 100, minWidth: 100, height: 34, boxShadow: target?.appid === Number(appid) ? 'inset 0 -2px 0 #fff' : 'none' }}
+                  onClick={() => setPicked({ appid: Number(appid), name: appName(appid) })}
+                >
+                  {t('studio.change')}
+                </DialogButton>
+                <DialogButton
+                  style={{ width: 100, minWidth: 100, height: 34 }}
+                  onClick={() => {
+                    if (picked?.appid === Number(appid)) setPicked(null);
+                    setGamePreset(appid, 'common', ''); setS(setGamePreset(appid, 'rare', ''));
+                  }}
+                >
+                  {t('studio.remove')}
+                </DialogButton>
+              </Focusable>
             </Focusable>
           </PanelSectionRow>
         ))}
@@ -449,6 +482,17 @@ export function TrophyStudio() {
           <TextField label={t('presets.name')} value={presetName}
             onChange={(e: any) => setPresetName(e?.target?.value ?? '')} />
         </PanelSectionRow>
+        {editing ? (
+          <>
+            <PanelSectionRow>
+              <div style={{ fontSize: 12, opacity: 0.6, paddingBottom: 6 }}>{t('presets.editingHint', { name: editing.name })}</div>
+            </PanelSectionRow>
+            <Focusable style={{ display: 'flex', flexWrap: 'wrap', gap: 8, padding: '4px 0' }}>
+              <DialogButton style={{ flex: '1 1 45%', minWidth: 160, height: 40 }} onClick={doUpdate}>{t('presets.update', { name: presetName.trim() || editing.name })}</DialogButton>
+              <DialogButton style={{ flex: '1 1 45%', minWidth: 160, height: 40 }} onClick={cancelEdit}>{t('presets.cancelEdit')}</DialogButton>
+            </Focusable>
+          </>
+        ) : null}
         <Focusable style={{ display: 'flex', flexWrap: 'wrap', gap: 8, padding: '4px 0' }}>
           <DialogButton style={{ flex: '1 1 30%', minWidth: 120, height: 40 }} disabled={!presetName.trim()} onClick={() => doSave('common')}>{t('presets.saveCommon')}</DialogButton>
           <DialogButton style={{ flex: '1 1 30%', minWidth: 120, height: 40 }} disabled={!presetName.trim()} onClick={() => doSave('rare')}>{t('presets.saveRare')}</DialogButton>
@@ -466,12 +510,13 @@ export function TrophyStudio() {
                 <span style={{ width: 14, height: 14, borderRadius: 4, flex: '0 0 auto', background: presetSwatch(p) }} />
                 <div style={{ minWidth: 0, overflow: 'hidden' }}>
                   <div style={{ fontSize: 14, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</div>
-                  <div style={{ fontSize: 11, opacity: 0.6 }}>{presetScopeTag(p)}{presetSoundTag(p)}</div>
+                  <div style={{ fontSize: 11, opacity: 0.6 }}>{presetScopeTag(p)}{presetLookTag(p)}{presetSoundTag(p)}</div>
                 </div>
               </div>
               <Focusable style={{ display: 'flex', gap: 6, flex: '0 0 auto' }}>
-                <DialogButton style={{ width: 96, minWidth: 96, height: 34 }} onClick={() => applySaved(p)}>{t('presets.apply')}</DialogButton>
-                <DialogButton style={{ width: 96, minWidth: 96, height: 34 }} onClick={() => setS(deleteCustomPreset(p.id))}>{t('presets.delete')}</DialogButton>
+                <DialogButton style={{ width: 86, minWidth: 86, height: 34 }} onClick={() => applySaved(p)}>{t('presets.apply')}</DialogButton>
+                <DialogButton style={{ width: 86, minWidth: 86, height: 34, boxShadow: editingId === p.id ? 'inset 0 -2px 0 #fff' : 'none' }} onClick={() => startEdit(p)}>{t('presets.edit')}</DialogButton>
+                <DialogButton style={{ width: 86, minWidth: 86, height: 34 }} onClick={() => { if (editingId === p.id) cancelEdit(); setS(deleteCustomPreset(p.id)); }}>{t('presets.delete')}</DialogButton>
               </Focusable>
             </Focusable>
           </PanelSectionRow>

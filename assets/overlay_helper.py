@@ -48,7 +48,8 @@ FLAG_BLOCK = 6
 FX_IDS = ["border", "glowline", "edgepulse", "edgerainbow",
           "sparkles", "stars", "confetti",
           "accentbar", "comet", "stamp", "glint", "shockwave", "flash", "blooddrip",
-          "bloodrain"]
+          "bloodrain",
+          "waterdrip", "waterrain"]
 AMB_IDS = ["flow", "hue", "pulse", "flow-pulse", "breathe"]
 # Entrance animations, same order as ANIMATIONS in themes.ts / ANIM_IDS in overlay.ts.
 ANIM_IDS = ["slide-down", "slide-up", "slide-left", "slide-right",
@@ -1579,6 +1580,89 @@ def load_card(a, screen_w, screen_h):
         if cover > 0.005:
             _paint_bar(cr, cairo.SolidPattern(bar_bg_col[0], bar_bg_col[1], bar_bg_col[2], cover))
 
+    # --- water (royal blue by default, or the fx color) --------------------------
+    WATER = hx("4169e1")
+    WRAIN_X = [6, 17, 27, 38, 49, 60, 71, 82, 92, 12, 44, 77]
+
+    def fx_waterrain(el, cr):
+        # CSS .wrain: 4x10 droplets, wrain (1.0 + (i%4)*.14)s linear infinite both,
+        # delay i*.08s: top -12px -> 112%, translateX 0 -> -14px, rotate -12deg,
+        # opacity 0 -> .95 (10%) -> .2; color .35 -> 1, a white glint, glow 4px.
+        wc = fxcol or WATER
+        w, h = 4.0 * S, 10.0 * S
+        cr.save()
+        clip_card(cr)
+        for i, lx in enumerate(WRAIN_X):
+            p = prog(el, 1000 + (i % 4) * 140, i * 80, infinite=True)
+            op = kf(p, [(0, 0.0), (0.1, 0.95), (1, 0.2)], LINEAR)
+            if op <= 0.01:
+                continue
+            top = kf(p, [(0, -12.0 * S), (1, 1.12 * card_h)], LINEAR)
+            dx = kf(p, [(0, 0.0), (1, -14.0 * S)], LINEAR)
+            x = lx / 100.0 * card_w + dx
+            glow = soft(("wdrop", wc, round(w, 2)), 2.0 * S, w, h,
+                        lambda c: (_drop_path(c, w, h), c.set_source_rgb(*wc), c.fill()))
+            cr.save()
+            cr.translate(x + w / 2.0, top + h / 2.0)
+            cr.rotate(math.radians(-12.0))
+            cr.translate(-w / 2.0, -h / 2.0)
+            paint_soft(cr, glow, 0.55 * op)
+            g = cairo.LinearGradient(0, 0, 0, h)
+            g.add_color_stop_rgba(0.0, wc[0], wc[1], wc[2], 0.35 * op)
+            g.add_color_stop_rgba(1.0, wc[0], wc[1], wc[2], op)
+            _drop_path(cr, w, h)
+            cr.set_source(g)
+            cr.fill()
+            cr.arc(w * 0.35, h * 0.3, w * 0.22, 0, 2 * math.pi)
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.95 * op)
+            cr.fill()
+            cr.restore()
+        cr.restore()
+
+    WDRIP_X = [14, 33, 52, 71, 88]
+
+    def fx_waterdrip(el, cr):
+        # CSS .wdrip: 4px wide, wdrip 2.4s ease-in infinite, delay i*.45s: top -2px ->
+        # 100%, height 0 -> 15px (50%) -> 7px, opacity 0 -> .9 (10%) -> 0; color
+        # .25 -> .85, a light left edge, glow 5px.
+        wc = fxcol or WATER
+        w = 4.0 * S
+        cr.save()
+        clip_card(cr)
+        for i, lx in enumerate(WDRIP_X):
+            p = prog(el, 2400, i * 450, infinite=True, fill=False)
+            if p is None:
+                continue
+            op = kf(p, [(0, 0.0), (0.1, 0.9), (1, 0.0)], EASE_IN)
+            h = kf(p, [(0, 0.0), (0.5, 15.0), (1, 7.0)], EASE_IN) * S
+            if op <= 0.01 or h <= 0.3:
+                continue
+            top = kf(p, [(0, -2.0 * S), (1, float(card_h))], EASE_IN)
+            x = lx / 100.0 * card_w
+
+            def shape(c, ww=w, hh=h):
+                c.move_to(0, 0)
+                c.line_to(ww, 0)
+                c.line_to(ww, max(0.0, hh - hh * 0.6))
+                c.curve_to(ww, hh, 0, hh, 0, max(0.0, hh - hh * 0.6))
+                c.close_path()
+            cr.save()
+            cr.translate(x, top)
+            glow = soft(("wdrip", wc, round(h, 1)), 2.5 * S, w, h,
+                        lambda c: (shape(c), c.set_source_rgb(*wc), c.fill()))
+            paint_soft(cr, glow, 0.5 * op)
+            g = cairo.LinearGradient(0, 0, 0, h)
+            g.add_color_stop_rgba(0.0, wc[0], wc[1], wc[2], 0.25 * op)
+            g.add_color_stop_rgba(1.0, wc[0], wc[1], wc[2], 0.85 * op)
+            shape(cr)
+            cr.set_source(g)
+            cr.fill()
+            cr.rectangle(0, 0, 1.0 * S, max(0.0, h - h * 0.6))
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.55 * op)
+            cr.fill()
+            cr.restore()
+        cr.restore()
+
     def draw_card(cr, el):
         """Card + every effect at time el, in the CSS paint order."""
         fx_card_glow(el, cr)                          # .card box-shadow (outside)
@@ -1610,6 +1694,8 @@ def load_card(a, screen_w, screen_h):
             fx_glint(el, cr)
         if "blooddrip" in fxset:
             fx_blooddrip(el, cr)
+        if "waterdrip" in fxset:
+            fx_waterdrip(el, cr)
         if rare:                                      # .card::after (z 3, last child)
             fx_shimmer(el, cr)
         if "flash" in fxset:                          # z 4, DOM order
@@ -1622,6 +1708,8 @@ def load_card(a, screen_w, screen_h):
             fx_confetti(el, cr)
         elif "bloodrain" in fxset:
             fx_bloodrain(el, cr)
+        elif "waterrain" in fxset:
+            fx_waterrain(el, cr)
         if "edgerainbow" in fxset:                    # .edgefx (outside the card, z 5)
             fx_edgerainbow(el, cr)
         elif "edgepulse" in fxset:

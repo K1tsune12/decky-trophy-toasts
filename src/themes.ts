@@ -137,6 +137,15 @@ export const THEMES: Theme[] = [
     iconFrame: 'inset 0 0 0 2px rgba(210,240,255,0.75),0 0 12px rgba(100,190,255,0.45)', font: SANS,
   },
   {
+    // Water, in royal blue (pairs with the water spray / water drip effects).
+    id: 'aqua', name: 'Royal Splash',
+    cardBg: 'linear-gradient(135deg,rgba(6,14,46,0.90),rgba(2,6,22,0.76))', blur: 20,
+    border: 'rgba(120,160,255,0.28)', radius: 10,
+    accent: ['#8fb0ff', '#2a52e0'], eyebrow: '#9db8ff', nameColor: '#f2f6ff',
+    rarityColor: '#b3c3ec', pctColor: '#8fb0ff', glow: 'rgba(65,105,225,0.45)', shimmer: true,
+    iconFrame: 'inset 0 0 0 2px #5b82ff,0 0 12px rgba(65,105,225,0.55)', font: SANS,
+  },
+  {
     id: 'minimal', name: 'Minimal',
     cardBg: 'linear-gradient(135deg,rgba(12,12,14,0.82),rgba(4,4,6,0.66))', blur: 16,
     border: 'rgba(255,255,255,0.12)', radius: 6,
@@ -194,6 +203,7 @@ export const POSITIONS = [
   { id: 'bottom-center', name: 'Bottom center' },
   { id: 'bottom-left', name: 'Bottom left' },
   { id: 'bottom-right', name: 'Bottom right' },
+  { id: 'custom', name: 'Custom' },
 ] as const;
 
 export type PositionId = (typeof POSITIONS)[number]['id'];
@@ -204,6 +214,7 @@ export const ACCENTS: { id: string; name: string; colors: [string, string] }[] =
   { id: 'amber', name: 'Amber', colors: ['#ffc061', '#ff7a1a'] },
   { id: 'gold', name: 'Gold', colors: ['#ffe08a', '#ffb01a'] },
   { id: 'blue', name: 'Blue', colors: ['#7db8ff', '#2a6cff'] },
+  { id: 'royalblue', name: 'Royal blue', colors: ['#5b82ff', '#2346d6'] },
   { id: 'cyan', name: 'Cyan', colors: ['#9cffff', '#18c0c0'] },
   { id: 'green', name: 'Green', colors: ['#9cff9c', '#18c04a'] },
   { id: 'red', name: 'Red', colors: ['#ff2626', '#c40000'] }, // vivid blood red (was a pale pink #ff9c9c)
@@ -296,6 +307,7 @@ export const EFFECTS: EffectDef[] = [
   { id: 'stars', name: 'Stars', group: 'particles' },
   { id: 'confetti', name: 'Confetti', group: 'particles' },
   { id: 'bloodrain', name: 'Blood rain', group: 'particles' },
+  { id: 'waterrain', name: 'Water spray', group: 'particles' },
   // Flair (combine freely)
   { id: 'accentbar', name: 'Left accent bar', group: 'flair' },
   { id: 'comet', name: 'Comet (down the bar)', group: 'flair' },
@@ -304,6 +316,7 @@ export const EFFECTS: EffectDef[] = [
   { id: 'shockwave', name: 'Ring around icon', group: 'flair' },
   { id: 'flash', name: 'Entrance flash', group: 'flair' },
   { id: 'blooddrip', name: 'Blood drip', group: 'flair' },
+  { id: 'waterdrip', name: 'Water drip', group: 'flair' },
 ];
 
 /** Effect groups that allow only a single selection at a time. */
@@ -369,6 +382,7 @@ export function defaultAmbient(id: string): string {
     case 'ghost': return 'breathe';
     case 'toxic': return 'pulse';
     case 'frost': return 'breathe';
+    case 'aqua': return 'flow';
     case 'emerald': return 'flow';
     case 'kitsune-glass': return 'flow';
     case 'retro': return 'flow';

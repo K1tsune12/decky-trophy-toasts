@@ -24,20 +24,23 @@ const en = {
   'behavior.width': 'Width',
   'behavior.offsetX': 'Horizontal offset',
   'behavior.offsetY': 'Vertical offset',
-  'behavior.offsetDesc': 'Moves the toast from the chosen position: positive = right / down. Scales with the screen, and the toast never leaves it.',
+  'behavior.offsetDesc': 'Moves the toast from the center of the screen: positive = right / down. Scales with the screen, and the toast never leaves it.',
   'behavior.offsetReset': 'Reset offset',
   'behavior.stackDir': 'Where new toasts appear',
   'behavior.stackDirAuto': 'Automatic (by position)',
   'behavior.stackDirDown': 'Below the previous one',
   'behavior.stackDirUp': 'Above the previous one',
-  'behavior.stackDirDesc': 'Automatic: below when the toast sits at the top of the screen, above when it sits at the bottom. With no room that way, the next ones wait their turn.',
+  'behavior.stackDirQueue': 'One at a time (queue)',
+  'behavior.maxOnScreen': 'Most toasts on screen at once',
+  'behavior.maxOnScreenDesc': 'More unlocks than this (or than fit) wait, and show as the next group once the ones on screen are gone.',
+  'behavior.stackDirDesc': 'Automatic: below when the toast sits at the top of the screen, above when it sits at the bottom. Toasts never cover each other: with no room that way, the next ones wait their turn. One at a time: each waits in the same spot until the previous one is gone.',
   'behavior.testBurst': 'Test 3 at once',
   'behavior.size': 'Size over the game',
   'behavior.sizeDesc': 'Makes the whole toast bigger or smaller on screen (the preview here does not change).',
   'behavior.autoScale': 'Adapt to the screen resolution',
   'behavior.autoScaleDesc': 'Keeps the same relative size on a dock or a TV (1080p, 4K).',
   'behavior.queue': 'Seconds per toast when several unlock together',
-  'behavior.queueDesc': 'While more unlocks are waiting, each toast is shortened to this. 0 = always the full duration.',
+  'behavior.queueDesc': 'When several unlocks come together, each of their toasts lasts this long (the last one too). 0 = always the full duration.',
   'behavior.multi': 'Several achievements at once',
   'behavior.multiQueue': 'One after another',
   'behavior.multiStack': 'Stacked, all on screen',
@@ -94,6 +97,8 @@ const en = {
   'fx.flash': 'Entrance flash',
   'fx.blooddrip': 'Blood drip',
   'fx.bloodrain': 'Blood rain',
+  'fx.waterdrip': 'Water drip',
+  'fx.waterrain': 'Water spray',
   'amb.flow': 'Gradient flow',
   'amb.hue': 'Color cycle (rainbow)',
   'amb.pulse': 'Glow pulse',
@@ -117,6 +122,7 @@ const en = {
   'pos.bottom-center': 'Bottom center',
   'pos.bottom-left': 'Bottom left',
   'pos.bottom-right': 'Bottom right',
+  'pos.custom': 'Custom (offset)',
 
   'sounds.title': 'Sounds',
   'sounds.master': 'Master volume',
@@ -153,6 +159,10 @@ const en = {
   'presets.none': 'No saved presets yet.',
   'presets.apply': 'Apply',
   'presets.delete': 'Delete',
+  'presets.edit': 'Edit',
+  'presets.update': 'Update "{name}"',
+  'presets.cancelEdit': 'Cancel editing',
+  'presets.editingHint': 'Editing "{name}": its look is loaded in Personalize. Change it there (and the sound), then Update here. Games using this preset follow the change.',
   'presets.tagCommon': 'Common',
   'presets.tagRare': 'Rare',
   'presets.tagMaster': 'Master',
@@ -175,13 +185,17 @@ const en = {
   'studio.useDefault': 'Use the default preset',
   'studio.overrides': 'Games with a custom preset',
   'studio.remove': 'Remove',
+  'studio.change': 'Change',
   'studio.back': 'Back',
 
   // text shown inside the toast itself
   'toast.unlocked': 'ACHIEVEMENT UNLOCKED',
   'toast.rareUnlocked': 'RARE ACHIEVEMENT UNLOCKED',
   'toast.rareBadge': 'RARE',
-  'toast.rarity': 'Only {pct}% of players have this',
+  'toast.rarityCommon': 'Unlocked by {pct}% of players',
+  'toast.rarityRare': "You're among the {pct}% who never gave up",
+  'toast.rarityRareOne': "You're among the {pct}% who never gave up",
+  'toast.rarityRareTiny': "You're among the fewer than {pct}% who never gave up",
   'toast.sampleCommon': 'First Steps',
   'toast.sampleRare': "Kitsune's Blessing",
 };
@@ -207,20 +221,23 @@ const ptBR: Record<Key, string> = {
   'behavior.width': 'Largura',
   'behavior.offsetX': 'Deslocamento horizontal',
   'behavior.offsetY': 'Deslocamento vertical',
-  'behavior.offsetDesc': 'Move o toast a partir da posição escolhida: positivo = direita / baixo. Escala com a tela, e o toast nunca sai dela.',
+  'behavior.offsetDesc': 'Move o toast a partir do centro da tela: positivo = direita / baixo. Escala com a tela, e o toast nunca sai dela.',
   'behavior.offsetReset': 'Zerar deslocamento',
   'behavior.stackDir': 'Onde as novas aparecem',
   'behavior.stackDirAuto': 'Automático (pela posição)',
-  'behavior.stackDirDown': 'Embaixo da anterior',
-  'behavior.stackDirUp': 'Em cima da anterior',
-  'behavior.stackDirDesc': 'Automático: embaixo quando o toast fica no topo, em cima quando fica embaixo. Sem espaço para aquele lado, as próximas esperam a vez.',
+  'behavior.stackDirDown': 'Abaixo da anterior',
+  'behavior.stackDirUp': 'Acima da anterior',
+  'behavior.stackDirQueue': 'Uma de cada vez (fila)',
+  'behavior.maxOnScreen': 'Máximo de toasts na tela',
+  'behavior.maxOnScreenDesc': 'Conquistas além desse número (ou do que cabe) esperam e aparecem como o próximo grupo quando as da tela somem.',
+  'behavior.stackDirDesc': 'Automático: abaixo quando o toast fica no topo, acima quando fica embaixo. Um nunca cobre o outro: sem espaço para aquele lado, as próximas esperam a vez. Uma de cada vez: cada uma espera no mesmo lugar a anterior sumir.',
   'behavior.testBurst': 'Testar 3 de uma vez',
   'behavior.size': 'Tamanho sobre o jogo',
   'behavior.sizeDesc': 'Aumenta ou diminui o toast inteiro na tela (a prévia aqui não muda).',
   'behavior.autoScale': 'Adaptar à resolução da tela',
   'behavior.autoScaleDesc': 'Mantém o mesmo tamanho relativo no dock ou na TV (1080p, 4K).',
-  'behavior.queue': 'Segundos por toast quando há fila',
-  'behavior.queueDesc': 'Enquanto houver mais conquistas esperando, cada toast é encurtado para esse tempo. 0 = sempre a duração completa.',
+  'behavior.queue': 'Segundos por toast quando chegam várias',
+  'behavior.queueDesc': 'Quando várias conquistas chegam juntas, cada toast dura esse tempo (a última também). 0 = sempre a duração completa.',
   'behavior.multi': 'Várias conquistas ao mesmo tempo',
   'behavior.multiQueue': 'Uma depois da outra',
   'behavior.multiStack': 'Empilhadas, todas na tela',
@@ -277,6 +294,8 @@ const ptBR: Record<Key, string> = {
   'fx.flash': 'Flash de entrada',
   'fx.blooddrip': 'Sangue escorrendo',
   'fx.bloodrain': 'Chuva de sangue',
+  'fx.waterdrip': 'Água escorrendo',
+  'fx.waterrain': 'Jato de água',
   'amb.flow': 'Gradiente em movimento',
   'amb.hue': 'Ciclo de cores (arco-íris)',
   'amb.pulse': 'Pulso de brilho',
@@ -300,6 +319,7 @@ const ptBR: Record<Key, string> = {
   'pos.bottom-center': 'Base centro',
   'pos.bottom-left': 'Base esquerda',
   'pos.bottom-right': 'Base direita',
+  'pos.custom': 'Personalizado (deslocamento)',
 
   'sounds.title': 'Sons',
   'sounds.master': 'Volume geral',
@@ -336,6 +356,10 @@ const ptBR: Record<Key, string> = {
   'presets.none': 'Nenhum preset salvo ainda.',
   'presets.apply': 'Aplicar',
   'presets.delete': 'Apagar',
+  'presets.edit': 'Editar',
+  'presets.update': 'Atualizar "{name}"',
+  'presets.cancelEdit': 'Cancelar edição',
+  'presets.editingHint': 'Editando "{name}": o visual dele foi carregado em Personalizar. Mude lá (e o som), depois clique Atualizar aqui. Os jogos que usam esse preset acompanham a mudança.',
   'presets.tagCommon': 'Comum',
   'presets.tagRare': 'Rara',
   'presets.tagMaster': 'Master',
@@ -358,12 +382,16 @@ const ptBR: Record<Key, string> = {
   'studio.useDefault': 'Usar o preset padrão',
   'studio.overrides': 'Jogos com preset personalizado',
   'studio.remove': 'Remover',
+  'studio.change': 'Alterar',
   'studio.back': 'Voltar',
 
   'toast.unlocked': 'CONQUISTA DESBLOQUEADA',
   'toast.rareUnlocked': 'CONQUISTA RARA DESBLOQUEADA',
   'toast.rareBadge': 'RARA',
-  'toast.rarity': 'Apenas {pct}% dos jogadores têm esta',
+  'toast.rarityCommon': 'Desbloqueada por {pct}% dos jogadores',
+  'toast.rarityRare': 'Você está entre os {pct}% que não desistiram',
+  'toast.rarityRareOne': 'Você está entre o {pct}% que não desistiu',
+  'toast.rarityRareTiny': 'Você está entre os menos de {pct}% que não desistiram',
   'toast.sampleCommon': 'Primeiros Passos',
   'toast.sampleRare': 'Bênção da Kitsune',
 };
@@ -377,6 +405,18 @@ export function t(key: Key, vars?: Record<string, string | number>): string {
   let text = TABLES[current][key] ?? en[key];
   if (vars) for (const [k, v] of Object.entries(vars)) text = text.split(`{${k}}`).join(String(v));
   return text;
+}
+
+/** The rarity line under the name: the tier's own phrase, the decimal separator of
+ *  the language, and Portuguese agreement (singular below 2%: "o 1,5% que não
+ *  desistiu"; "menos de 0,1%" for the very rarest). */
+export function rarityLine(pct: number, rare: boolean): string {
+  const tiny = pct < 0.1;
+  let num = (tiny ? 0.1 : pct).toFixed(1);
+  if (current === 'pt-BR') num = num.replace('.', ',');
+  if (!rare) return t('toast.rarityCommon', { pct: num });
+  if (tiny) return t('toast.rarityRareTiny', { pct: num });
+  return t(pct < 2 ? 'toast.rarityRareOne' : 'toast.rarityRare', { pct: num });
 }
 
 /** Non-reactive lookup for code outside React (e.g. the toast HTML builder). */

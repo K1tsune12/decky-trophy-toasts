@@ -84,6 +84,12 @@ const CURATED: Preset[] = [
     common: tier('frost', 'slide-down', 'breathe', ['accentbar', 'stamp', 'glint', 'sparkles'], 'cyan', '', 'cyan'),
     rare: tier('frost', 'glow-in', 'pulse', ['accentbar', 'stamp', 'shockwave', 'glint', 'flash', 'sparkles', 'edgepulse'], 'cyan', '', 'cyan'),
   },
+  {
+    // The water twin of a blood preset: royal blue, water spray and water drips.
+    id: 'splash', name: 'Royal Splash', builtin: true,
+    common: tier('aqua', 'slide-down', 'flow', ['accentbar', 'stamp', 'shockwave', 'flash', 'edgepulse', 'waterrain'], 'royalblue', 'nunito', 'royalblue'),
+    rare: tier('aqua', 'glow-in', 'flow-pulse', ['accentbar', 'stamp', 'shockwave', 'comet', 'glint', 'flash', 'glowline', 'waterrain', 'waterdrip'], 'royalblue', 'nunito', 'royalblue'),
+  },
 ];
 
 /** A tasteful font pairing for a theme's generated preset ('' = theme default). */
@@ -102,7 +108,10 @@ function themeFont(id: string): string {
 /** One preset per theme, generated from its sensible defaults. */
 // Themes that already have a hand-tuned preset of the same name (skip the generated
 // duplicate so the list doesn't show two "Vampyr" / "Frostbite" entries).
-const SIGNATURE_THEMES = new Set(['vampyr', 'halloween', 'ghost', 'toxic', 'frost']);
+const SIGNATURE_THEMES = new Set(['vampyr', 'halloween', 'ghost', 'toxic', 'frost', 'arcade-neon', 'aqua']);
+// Generated presets that were dropped in favor of a hand-tuned one: saved choices
+// (default preset, per-game presets) that point at them follow the new one.
+const PRESET_ALIASES: Record<string, string> = { 'theme:arcade-neon': 'neon' };
 
 export function themePresets(): Preset[] {
   return THEMES.filter((th) => !SIGNATURE_THEMES.has(th.id)).map((th) => ({
@@ -130,7 +139,8 @@ export function allPresets(): Preset[] {
 }
 
 export function findPreset(id: string): Preset | undefined {
-  return allPresets().find((p) => p.id === id);
+  const want = PRESET_ALIASES[id] ?? id;
+  return allPresets().find((p) => p.id === want);
 }
 
 /** A preset's look for a tier, if it carries that tier (built-ins carry both). */

@@ -252,10 +252,13 @@ function buildParts(data: ToastData, opts: ToastOptions, opaque = false, isStati
     ? `<span class="badge">${esc(opts.badge)}</span>` : '';
   const rarityHtml = data.rarityText ? `<div class="rar">${esc(data.rarityText)}</div>` : '';
   const descHtml = opts.showDescription && data.description ? `<div class="desc">${esc(data.description)}</div>` : '';
+  // With a description the card is taller: the icon grows with the text block (same
+  // share of the card as without it) instead of sitting small in the top corner.
+  const grow = !!descHtml && lay.dir === 'row';
 
   // Icon wrapper; stamp + shockwave are entrance one-shots on it.
   const iconFxCss =
-    `.icwrap{position:relative;flex:0 0 auto;display:inline-flex;${lay.dir === 'row' ? 'align-self:flex-start;margin-top:2px;' : ''}${has('stamp') ? 'animation:icstamp .55s cubic-bezier(.2,1.5,.45,1) .08s both;' : ''}}` +
+    `.icwrap{position:relative;flex:0 0 auto;display:inline-flex;${lay.dir === 'row' ? 'align-self:center;' : ''}${has('stamp') ? 'animation:icstamp .55s cubic-bezier(.2,1.5,.45,1) .08s both;' : ''}}` +
     (has('stamp') ? '@keyframes icstamp{0%{opacity:0;transform:scale(.4);}60%{transform:scale(1.12);}100%{opacity:1;transform:scale(1);}}' : '') +
     (has('shockwave') ? `.icwrap::after{content:"";position:absolute;inset:0;border-radius:${r8}px;border:2px solid ${accA};opacity:0;pointer-events:none;animation:shock .8s ease-out .2s both;}@keyframes shock{0%{opacity:.7;transform:scale(1);}100%{opacity:0;transform:scale(1.8);}}` : '');
 
@@ -349,6 +352,23 @@ function buildParts(data: ToastData, opts: ToastOptions, opaque = false, isStati
     fxEls += rx.map((x, i) => `<span class="brain" style="left:${x}%;animation-delay:${(i * 0.09).toFixed(2)}s;animation-duration:${(1.4 + (i % 4) * 0.18).toFixed(2)}s;"></span>`).join('');
   }
 
+  if (has('waterdrip') && !isStatic) {
+    // Water running down from the top edge: like the blood drip, but clear and
+    // royal blue (or the fx color if one is set), with a light highlight.
+    const w = fxCol || '#4169e1';
+    const wx = [14, 33, 52, 71, 88];
+    fxCss += `.wdrip{position:absolute;top:-2px;width:4px;z-index:3;pointer-events:none;border-radius:0 0 60% 60%;background:linear-gradient(180deg,${hexToRgba(w, 0.25)},${hexToRgba(w, 0.85)});box-shadow:inset 1px 0 0 rgba(255,255,255,0.55),0 0 5px ${hexToRgba(w, 0.5)};animation:wdrip 2.4s ease-in infinite;}@keyframes wdrip{0%{height:0;top:-2px;opacity:0;}10%{opacity:.9;}50%{height:15px;}100%{height:7px;top:100%;opacity:0;}}`;
+    fxEls += wx.map((x, i) => `<span class="wdrip" style="left:${x}%;animation-delay:${(i * 0.45).toFixed(2)}s;"></span>`).join('');
+  }
+  if (has('waterrain') && !isStatic) {
+    // Water spray: fast, slightly slanted droplets with a white glint, royal blue
+    // (or the fx color). Keeps falling for the whole toast, like the blood rain.
+    const w = fxCol || '#4169e1';
+    const wr = [6, 17, 27, 38, 49, 60, 71, 82, 92, 12, 44, 77];
+    fxCss += `.wrain{position:absolute;top:-12px;width:4px;height:10px;z-index:4;pointer-events:none;opacity:0;border-radius:50% 50% 50% 50%/60% 60% 42% 42%;background:radial-gradient(circle at 35% 30%,rgba(255,255,255,0.95) 0 18%,transparent 30%),linear-gradient(180deg,${hexToRgba(w, 0.35)},${w});box-shadow:0 0 4px ${hexToRgba(w, 0.55)};animation:wrain 1.1s linear infinite both;}@keyframes wrain{0%{top:-12px;opacity:0;transform:translateX(0) rotate(-12deg);}10%{opacity:.95;}100%{top:112%;opacity:.2;transform:translateX(-14px) rotate(-12deg);}}`;
+    fxEls += wr.map((x, i) => `<span class="wrain" style="left:${x}%;animation-delay:${(i * 0.08).toFixed(2)}s;animation-duration:${(1.0 + (i % 4) * 0.14).toFixed(2)}s;"></span>`).join('');
+  }
+
   const style = `
   .wrap{display:flex;align-items:center;justify-content:center;min-height:100%;padding:14px;box-sizing:border-box;font-family:${fontStack};}
   .cardwrap{position:relative;width:100%;}
@@ -366,6 +386,7 @@ function buildParts(data: ToastData, opts: ToastOptions, opaque = false, isStati
   ${borderKf}${rareGlowKf}
   .ic{display:block;width:${lay.iconSize}px;height:${lay.iconSize}px;border-radius:${Math.min(theme.radius, 8)}px;object-fit:cover;box-shadow:${theme.iconFrame};}
   .ic.ph{display:flex;align-items:center;justify-content:center;font-size:${Math.round(lay.iconSize * 0.58)}px;background:radial-gradient(circle at 35% 30%,rgba(255,255,255,0.14),rgba(255,255,255,0.03));}
+  ${grow ? `.ic{width:var(--ics,${lay.iconSize}px)!important;height:var(--ics,${lay.iconSize}px)!important;}.ic.ph{font-size:calc(var(--ics,${lay.iconSize}px) * .58)!important;}` : ''}
   .txt{display:flex;flex-direction:column;gap:2px;min-width:0;text-align:${lay.textAlign};${lay.dir === 'column' ? 'align-items:center;' : ''}}
   .eb{font-size:${lay.eyebrowPx}px;font-weight:700;letter-spacing:2px;text-transform:uppercase;${eyebrowStyle}}
   .badge{display:inline-block;margin-left:8px;padding:1px 7px;font-size:10px;font-weight:800;letter-spacing:1px;border-radius:2px;color:#15100a;background:linear-gradient(90deg,${accA},${accB});vertical-align:middle;}
@@ -393,8 +414,22 @@ function buildParts(data: ToastData, opts: ToastOptions, opaque = false, isStati
       </div>
     </div>
     ${glowlineEl}
-  </div></div>`;
+  </div></div>${grow ? iconFitScript(lay.iconSize, Math.round(lay.iconSize * 1.9)) : ''}`;
   return { fontImp, style, body };
+}
+
+/** With a description the card is taller: keep the icon square and as tall as the
+ *  text block (clamped), so it fills the same share of the card as without one.
+ *  Runs inside a real document (toast window, preview); the over-game render sizes
+ *  the icon itself (fitIcon in overlay.ts), since it never runs scripts. */
+function iconFitScript(min: number, max: number): string {
+  return `<script>(function(){var t=document.querySelector('.txt');if(!t)return;var last=0;function fit(){var h=Math.round(Math.max(${min},Math.min(${max},t.offsetHeight)));if(Math.abs(h-last)<2)return;last=h;document.documentElement.style.setProperty('--ics',h+'px');}fit();try{new ResizeObserver(fit).observe(t);}catch(e){}if(document.fonts&&document.fonts.ready)document.fonts.ready.then(fit);})();</script>`;
+}
+
+/** The icon size range used with a description (layout's own size .. 1.9x). */
+export function iconFitRange(layoutId: string): [number, number] {
+  const lay = LAYOUTS[layoutId] || LAYOUTS.standard;
+  return [lay.iconSize, Math.round(lay.iconSize * 1.9)];
 }
 
 const DOC_RESET = 'html,body{margin:0;padding:0;width:100%;min-height:100%;overflow:hidden;}';

@@ -25,22 +25,24 @@ completely different. 🦊
   the name) that **previews the toast as you tweak it**. Split into a **Visual** tab (per-tier look) and a
   **General** tab (shared settings), with a pinned preview and a **Replay** (with optional sound).
 - 🎁 **Presets** — ready-made looks applied in one tap: hand-tuned combos (*Kitsune*, *Clean & Subtle*,
-  *Big Party*, *Neon Arcade*, *Vampyr*, *Halloween*, *Ghost*, *Toxic*, *Frostbite*) **plus one per theme**.
-  Save your own (per tier or both), with their sound, and **export / import** them as a file.
+  *Big Party*, *Neon Arcade*, *Vampyr*, *Halloween*, *Ghost*, *Toxic*, *Frostbite*, *Royal Splash*) **plus one per
+  theme**. Save your own (per tier or both), with their sound, **edit them in place**, and **export / import**
+  them as a file.
 - 💎 **Rarity aware** — uses Steam's public global unlock %. An achievement is *rare* below a threshold
   you set (default **10%**, Steam's own cutoff). Rare toasts get a gold accent, a **RARE** badge, a
   gold icon frame and a shimmer.
-- 🎨 **Deeply customizable** — **14 themes**, **4 layouts**, **9 entrance effects**, **6 screen positions**,
+- 🎨 **Deeply customizable** — **15 themes**, **4 layouts**, **9 entrance effects**, **6 screen positions** plus a **custom** one,
   accent color, **grouped effects** (one outline + one particle style + free "flair"), and an
   **effect color** for the flash and particles — all set **separately for common and rare** unlocks.
-  Particles (confetti, blood rain) keep going for the whole toast.
+  Particles (confetti, blood rain, water spray) keep going for the whole toast.
 - 🔤 **Fonts** — pick a font per tier: system stacks plus display fonts (Orbitron, Russo One, Audiowide,
   Press Start 2P, Cinzel, Nunito, Teko).
 - 🎮 **Per-game presets** — give specific games their own look *and sound*; every other game uses the
   **default preset** you pick.
 - 📏 **Size & screens** — a size control for the over-game toast, and automatic scaling by the real
   output resolution so it keeps the same relative size on a dock or a TV.
-- 💬 **Description (optional)** — show the achievement's description under its name (up to 3 lines).
+- 💬 **Description (optional)** — show the achievement's description under its name (up to 3 lines);
+  the icon grows with it and stays square.
 - 🔊 **Sounds** — separate, configurable sounds for common and rare (bundled sounds or your own files),
   with per-sound and master volume. If our sound cannot play (file missing or unreadable, or no sound
   set for that look), the usual achievement sound plays instead of silence.
@@ -49,9 +51,10 @@ completely different. 🦊
   Steam's own toast is left on, so an unlock is never missed.
 - 📝 **Full name, always** — long names wrap to as many lines as needed; the toast sizes to fit.
   Adjustable on-screen duration.
-- 🧱 **Several unlocks at once** — your choice: one after another (a queue), or **stacked** on screen
-  together, one below the other (one above the other when the toast sits at the bottom), up to 3 at a
-  time. Either way, a setting decides how many seconds each one gets while others are waiting.
+- 🧱 **Several unlocks at once** — **stacked** on screen together (below or above the previous one, or
+  automatic by position) without ever covering each other, or **one at a time** in the same spot. Up to
+  3 on screen at once (you pick); the rest wait and show as the next group once the screen is clear.
+  Each toast of a burst lasts the seconds you pick, the last one too.
 - 🌍 **Languages** — English and Brazilian Portuguese, following the system language by default.
 
 > ℹ️ **Works offline.** The display fonts ship inside the plugin (SIL OFL, see `assets/fonts/OFL.txt`) —

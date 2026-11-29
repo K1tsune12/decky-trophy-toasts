@@ -51,6 +51,9 @@ export interface AchSettings {
   /** Stacked mode: where each new toast goes ('auto' = below at the top of the
    *  screen, above at the bottom). */
   stackDir: 'auto' | 'down' | 'up';
+  /** Stacked mode: most cards on screen at once (they also have to fit). The rest
+   *  wait and come in as the next group once the screen is clear. */
+  maxOnScreen: number;
   /** Show the achievement's description under its name. */
   showDescription: boolean;
 
@@ -126,6 +129,7 @@ export const DEFAULT_SETTINGS: AchSettings = {
   queueSeconds: 4,
   multiMode: 'queue',
   stackDir: 'auto',
+  maxOnScreen: 3,
   showDescription: false,
   position: 'top-center',
   offsetX: 0,
@@ -271,6 +275,20 @@ export function saveMasterPreset(name: string, common: LookTier, rare: LookTier)
   const cur = getSettings();
   const preset: Preset = { id: newPresetId('m'), name: name.trim() || 'Preset', scope: 'both', common, rare };
   return saveSettings({ customPresets: [...cur.customPresets, preset] });
+}
+
+/** Overwrite a saved preset in place (same id, so the games and defaults that use it
+ *  follow the change): new name, and the current look of the tier(s) it carries. */
+export function updateCustomPreset(id: string, name: string, common: LookTier, rare: LookTier): AchSettings {
+  const cur = getSettings();
+  const customPresets = cur.customPresets.map((p) => {
+    if (p.id !== id) return p;
+    const next: Preset = { ...p, name: name.trim() || p.name };
+    if (p.scope !== 'rare') next.common = common;
+    if (p.scope !== 'common') next.rare = rare;
+    return next;
+  });
+  return saveSettings({ customPresets });
 }
 
 /** Delete a saved preset and drop any per-game references to it. */
