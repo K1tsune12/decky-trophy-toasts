@@ -164,7 +164,8 @@ function buildParts(data: ToastData, opts: ToastOptions, opaque = false, isStati
   // User transparency / glass controls. bgOpacity re-alphas the card background
   // (baked, so it works over the game too); cardOpacity fades the whole card (here
   // for the preview; the over-game path applies it in the helper); glass is the
-  // frosted blur (preview / Steam UI only — a running game can't be blurred).
+  // frosted blur (here for the preview / Steam UI; over a running game the helper
+  // asks gamescope to blur the game behind the card instead).
   const cardBg = typeof opts.bgOpacity === 'number' ? reAlphaBg(theme.cardBg, opts.bgOpacity / 100) : theme.cardBg;
   const cardA = typeof opts.cardOpacity === 'number' ? Math.max(0, Math.min(1, opts.cardOpacity / 100)) : 1;
   const glassOn = opts.glass !== false;

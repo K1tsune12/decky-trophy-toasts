@@ -131,6 +131,7 @@ function encodeFlags(
     opts.rare ? 1 : 0,                                       // 39: rare (shimmer + glow pulse)
     layers ? 1 : 0,                                          // 40: sheet = card / no-icon / icon
     scale,                                                   // 41: render scale (sheet px per CSS px)
+    opts.glass !== false && theme.blur > 0 ? 1 : 0,          // 42: glass (gamescope blurs the game behind)
   ];
   nums.forEach((val, j) => {
     ctx.fillStyle = `rgb(${clamp(val)},0,0)`;

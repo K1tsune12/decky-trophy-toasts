@@ -95,7 +95,8 @@ def read_flags(pixbuf, h):
         rare = num(rblock + 20) > 0                    # 39: rare tier (shimmer + glow pulse)
         layers = num(rblock + 21) > 0                  # 40: sheet = card / card-no-icon / icon
         rs = num(rblock + 22)                          # 41: render scale (sheet px per CSS px)
-        return {"magic": True, "fx": fx, "ambient": ambient, "radius": radius,
+        glass = num(rblock + 23) > 0                   # 42: glass (blur the game behind the card)
+        return {"magic": True, "glass": glass, "fx": fx, "ambient": ambient, "radius": radius,
                 "icon": icon, "anim": anim, "accent": acc, "fxcolor": fxc,
                 "accentb": accb, "cardopacity": copac, "glow": glow, "glowa": glowa,
                 "acctop": acctop, "rare": rare, "layers": layers, "rs": rs}
@@ -335,6 +336,50 @@ def set_overlay_atom(xid):
         )
     except Exception:  # noqa: BLE001  pylint: disable=broad-except
         pass
+
+
+class GameBlur:
+    """Frosted glass over the running game.
+
+    A window over the game cannot see the game's pixels, but gamescope can blur them:
+    with GAMESCOPE_BLUR_MODE = 1 (conditional) on the root window it blurs the game
+    behind every non-transparent pixel of the layers above it. That is what Steam
+    sets while its own menu is open (and why the card only looked frosted then).
+    We set it while a glass card is on screen and put it back afterwards, unless
+    someone else (Steam's menu) changed it in the meantime."""
+
+    MODE = "GAMESCOPE_BLUR_MODE"
+
+    def __init__(self):
+        self.mine = False
+
+    def _get(self):
+        try:
+            out = subprocess.run(["xprop", "-root", self.MODE], capture_output=True,
+                                 text=True, timeout=3).stdout
+            return int(out.rsplit("=", 1)[1].strip().split(",")[0]) if "=" in out else 0
+        except Exception:  # noqa: BLE001  pylint: disable=broad-except
+            return None
+
+    def _set(self, value):
+        try:
+            subprocess.run(["xprop", "-root", "-f", self.MODE, "32c", "-set", self.MODE, str(value)],
+                           check=False, timeout=3)
+        except Exception:  # noqa: BLE001  pylint: disable=broad-except
+            pass
+
+    def want(self, on):
+        if on and not self.mine:
+            cur = self._get()
+            if cur == 0:                              # Steam's menu blurring already: leave it
+                self._set(1)
+                self.mine = True
+                log("blur: on")
+        elif not on and self.mine:
+            self.mine = False
+            if self._get() == 1:
+                self._set(0)
+            log("blur: off")
 
 
 class OverlayMirror:
@@ -1781,7 +1826,8 @@ def load_card(a, screen_w, screen_h):
 
     return types.SimpleNamespace(
         card_w=card_w, card_h=card_h, margin=margin, ui_k=ui_k, S=S, group_m=GROUP_M,
-        render_at=render_at, tm=tm, exit_ms=exit_ms, dur_ms=float(a.dur_ms))
+        render_at=render_at, tm=tm, exit_ms=exit_ms, dur_ms=float(a.dur_ms),
+        glass=bool(flags.get("glass")))
 
 
 def read_spec(path):
@@ -2062,12 +2108,15 @@ def main():
         return box
 
 
+    blur = GameBlur()
+
     def redraw():
         if state["done"]:
             return False
         now = time.monotonic()
         take_specs()
         settle(now, max(0.001, now - region["t"]))
+        blur.want(any(e["c"].glass and not e["gone"] for e in cards))
         region["t"] = now
         box = cards_box()
         last = region["last"]
@@ -2126,6 +2175,7 @@ def main():
     def finish():
         if not state["done"]:
             state["done"] = True
+            blur.want(False)
             win.destroy()
         return False
 
@@ -2140,6 +2190,9 @@ def main():
 
     try:
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, dismiss_now)
+        # Stopped by the backend: still give the game's blur back.
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, finish)
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, finish)
     except Exception:  # noqa: BLE001  pylint: disable=broad-except
         pass
 
@@ -2149,7 +2202,10 @@ def main():
     if not args.stack:
         GLib.timeout_add(int(max(300, longest)) + 1500, finish)
     log("entering main loop")
-    Gtk.main()
+    try:
+        Gtk.main()
+    finally:
+        blur.want(False)
     log("main loop exited")
 
 
