@@ -39,6 +39,9 @@ completely different. 🦊
   Press Start 2P, Cinzel, Nunito, Teko).
 - 🎮 **Per-game presets** — give specific games their own look *and sound*; every other game uses the
   **default preset** you pick.
+- 🧊 **Frosted glass over the game** — with *Glass* on, gamescope blurs the game behind the card (and a
+  small, steady margin around it) while the toast is up, so the glow keeps its full size without the
+  blur flickering along with it. Most visible with a lower background opacity.
 - 📏 **Size & screens** — a size control for the over-game toast, and automatic scaling by the real
   output resolution so it keeps the same relative size on a dock or a TV.
 - 💬 **Description (optional)** — show the achievement's description under its name (up to 3 lines);
@@ -65,7 +68,7 @@ completely different. 🦊
 ## 🎨 Themes
 
 Kitsune Glass · Kitsune Gold · Emerald Hero · Platinum Trophy · Arcade Neon · Royal Violet ·
-Crimson Ember · Vampyr · Halloween · Ghost · Toxic · Frostbite · Minimal · Retro Pixel
+Crimson Ember · Vampyr · Halloween · Ghost · Toxic · Frostbite · Royal Splash · Minimal · Retro Pixel
 
 > All themes are original — no game logos or artwork are included.
 
