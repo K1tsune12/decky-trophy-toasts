@@ -352,6 +352,7 @@ class GameBlur:
 
     def __init__(self):
         self.mine = False
+        self.checked = -10.0
 
     def _get(self):
         try:
@@ -370,6 +371,12 @@ class GameBlur:
 
     def want(self, on):
         if on and not self.mine:
+            # Steam's menu may already be blurring: look again at most once a second
+            # (never spawn xprop every frame).
+            now = time.monotonic()
+            if now - self.checked < 1.0:
+                return
+            self.checked = now
             cur = self._get()
             if cur == 0:                              # Steam's menu blurring already: leave it
                 self._set(1)
@@ -1771,49 +1778,38 @@ def load_card(a, screen_w, screen_h):
     LIGHT_A = 11
     LIGHT_TABLE = bytes(min(i, LIGHT_A) for i in range(256))
 
-    def light_group(el):
-        """The card + effects, with every pixel OUTSIDE the card turned into pure
-        light: same (premultiplied) colour, alpha cut under gamescope's blur threshold.
-        gamescope blends overlays as premultiplied, colour + game * (1 - alpha), so
-        the outer glow still adds its light over the game, but only the card itself
-        is opaque enough to get the frosted blur behind it. Byte-slice operations,
-        so it stays cheap at 30 fps."""
-        m = int(math.ceil(GROUP_M))
-        sw, sh = int(math.ceil(card_w)) + 2 * m, int(math.ceil(card_h)) + 2 * m
-        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, sw, sh)
+    light = {"surf": None, "m": 0}
+    LIGHT_K = 0.5                                     # the outer glow is soft: half res
+
+    def light_outer(el):
+        """The card + effects at half resolution with EVERY alpha cut under
+        gamescope's blur threshold, i.e. pure (premultiplied) light. Painted only
+        OUTSIDE the card: gamescope blends overlays as colour + game * (1 - alpha),
+        so the outer glow still adds its light over the game, but only the card
+        itself is opaque enough to get the frosted blur behind it. Half resolution
+        and one byte-translate keep it cheap; the card itself is drawn normally."""
+        if light["surf"] is None:
+            m = int(math.ceil(GROUP_M))
+            sw = int(math.ceil((card_w + 2 * m) * LIGHT_K)) + 1
+            sh = int(math.ceil((card_h + 2 * m) * LIGHT_K)) + 1
+            light.update(surf=cairo.ImageSurface(cairo.FORMAT_ARGB32, sw, sh), m=m)
+        surf, m = light["surf"], light["m"]
         c2 = cairo.Context(surf)
+        c2.set_operator(cairo.OPERATOR_CLEAR)
+        c2.paint()
+        c2.set_operator(cairo.OPERATOR_OVER)
+        c2.scale(LIGHT_K, LIGHT_K)
         c2.translate(m, m)
         draw_card(c2, el)
         surf.flush()
-        stride = surf.get_stride()
         mv = surf.get_data()
         buf = bytearray(mv)
-        rad = max(0.0, min(disp_radius, card_w / 2.0, card_h / 2.0))
-        top, bot = m, m + int(round(card_h))
-        x0c, x1c = m, m + int(round(card_w))
-        # rows above and below the card: all light
-        if top > 0:
-            buf[3:top * stride:4] = buf[3:top * stride:4].translate(LIGHT_TABLE)
-        if bot < sh:
-            buf[bot * stride + 3:sh * stride:4] = buf[bot * stride + 3:sh * stride:4].translate(LIGHT_TABLE)
-        for y in range(top, min(bot, sh)):
-            # the card's span on this row (rounded corners narrow it)
-            cy = y - top + 0.5
-            inset = 0.0
-            if rad > 0.0:
-                d = rad - cy if cy < rad else (cy - (card_h - rad) if cy > card_h - rad else 0.0)
-                if d > 0.0:
-                    inset = rad - math.sqrt(max(0.0, rad * rad - d * d))
-            xa, xb = x0c + int(math.ceil(inset)), x1c - int(math.ceil(inset))
-            row = y * stride
-            if xa > 0:
-                buf[row + 3:row + xa * 4:4] = buf[row + 3:row + xa * 4:4].translate(LIGHT_TABLE)
-            if xb < sw:
-                buf[row + xb * 4 + 3:row + sw * 4:4] = buf[row + xb * 4 + 3:row + sw * 4:4].translate(LIGHT_TABLE)
+        buf[3::4] = buf[3::4].translate(LIGHT_TABLE)
         mv[:] = buf
         surf.mark_dirty()
         pat = cairo.SurfacePattern(surf)
-        pat.set_matrix(cairo.Matrix(x0=m, y0=m))   # card coords -> surface pixels
+        pat.set_filter(cairo.FILTER_BILINEAR)
+        pat.set_matrix(cairo.Matrix(xx=LIGHT_K, yy=LIGHT_K, x0=m * LIGHT_K, y0=m * LIGHT_K))
         return pat
 
     def render_at(cr, el, ox, oy):
@@ -1834,8 +1830,19 @@ def load_card(a, screen_w, screen_h):
             cr.translate(-lcx, -lcy)
         cr.rectangle(-GROUP_M, -GROUP_M, card_w + 2 * GROUP_M, card_h + 2 * GROUP_M)
         cr.clip()
+        outer = None
         if glass:
-            grp = light_group(el)
+            # The card itself, drawn as usual but only inside its shape ...
+            cr.save()
+            _rrect_path(cr, 0, 0, card_w, card_h, disp_radius)
+            cr.clip()
+            cr.push_group()
+            draw_card(cr, el)
+            grp = cr.pop_group()
+            cr.restore()
+            # ... and everything outside it as pure light (see light_outer).
+            if abs(rx) < 0.05:
+                outer = light_outer(el)
         else:
             cr.push_group()
             draw_card(cr, el)
@@ -1843,6 +1850,15 @@ def load_card(a, screen_w, screen_h):
 
         def paint_group(alpha, operator):
             cr.set_operator(operator)
+            if outer is not None:
+                cr.save()
+                cr.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
+                cr.rectangle(-GROUP_M, -GROUP_M, card_w + 2 * GROUP_M, card_h + 2 * GROUP_M)
+                _rrect_path(cr, 0, 0, card_w, card_h, disp_radius)
+                cr.clip()
+                cr.set_source(outer)
+                cr.paint_with_alpha(alpha)
+                cr.restore()
             if abs(rx) < 0.05:
                 cr.set_source(grp)
                 cr.paint_with_alpha(alpha)
