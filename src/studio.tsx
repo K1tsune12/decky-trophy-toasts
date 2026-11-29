@@ -19,6 +19,18 @@ import { ToastData, renderPreviewHtml } from './toastWindow';
 
 const w = window as any;
 
+/** A readable message for a presets import/export failure (the backend reports a
+ *  short English reason; never show that raw). */
+function ioErrorText(err?: string): string {
+  const e = String(err || '').toLowerCase();
+  if (e.includes('json')) return t('presets.errNotJson');
+  if (e.includes('too large')) return t('presets.errTooBig');
+  if (e.includes('invalid file') || e.includes('invalid payload')) return t('presets.errInvalid');
+  if (e.includes('open') || e.includes('no such file') || e.includes('permission')) return t('presets.errOpen');
+  return t('presets.errInvalid');
+}
+
+
 const PREVIEW_W = 560;
 
 // Steam's native Tabs (1) slide the content on switch (a transform) AND cross-fade
@@ -158,21 +170,29 @@ export function TrophyStudio() {
       if (!pick?.path) return;
       const payload = JSON.stringify({ app: 'decky-trophy-toasts', version: 1, presets: s.customPresets }, null, 1);
       const r = await call<[string, string], { ok: boolean; path?: string; error?: string }>('export_presets', pick.path, payload);
-      setIoMsg(r?.ok ? t('presets.exported', { file: r.path || '' }) : t('presets.ioError', { e: r?.error || '?' }));
+      setIoMsg(r?.ok ? t('presets.exported', { file: r.path || '' }) : t('presets.errWrite'));
     } catch { /* cancelled */ }
   };
   const importPresets = async () => {
+    let path = '';
     try {
       const pick = await openFilePicker(FileSelectionType.FILE, '/home/deck', true, true, undefined, ['json'], false, false);
-      if (!pick?.path) return;
-      const r = await call<[string], { ok: boolean; data?: string; error?: string }>('import_presets', pick.path);
-      if (!r?.ok || !r.data) { setIoMsg(t('presets.ioError', { e: r?.error || '?' })); return; }
+      path = pick?.path || '';
+    } catch {
+      return;                                    // the picker was closed: nothing to say
+    }
+    if (!path) return;
+    try {
+      const r = await call<[string], { ok: boolean; data?: string; error?: string }>('import_presets', path);
+      if (!r?.ok || !r.data) { setIoMsg(ioErrorText(r?.error)); return; }
       const parsed = JSON.parse(r.data);
-      const res = importCustomPresets(Array.isArray(parsed) ? parsed : parsed?.presets);
+      const list = Array.isArray(parsed) ? parsed : parsed?.presets;
+      if (!Array.isArray(list)) { setIoMsg(t('presets.errInvalid')); return; }
+      const res = importCustomPresets(list);
       setS(res.settings);
-      setIoMsg(t('presets.imported', { n: res.added }));
-    } catch (e) {
-      if (e) setIoMsg(t('presets.ioError', { e: String((e as Error)?.message || e) }));
+      setIoMsg(res.added > 0 ? t('presets.imported', { n: res.added }) : t('presets.importedNone'));
+    } catch {
+      setIoMsg(t('presets.errInvalid'));
     }
   };
   const testOnScreen = () => { try { w.__kitsuneAchievementToasts?.simulate?.(rareTier); } catch { /* ignore */ } };
