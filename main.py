@@ -9,6 +9,7 @@
 Rarity (global unlock %) is fetched by the frontend — Python's urllib can't verify
 the Steam API's TLS cert on-device, but CEF can — and cached here."""
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -125,6 +126,8 @@ def _build_font_css(font_id: str) -> str:
 _HELPER = os.path.join(_PLUGIN_DIR, "assets", "overlay_helper.py")
 _OVERLAY_PNG = os.path.join(os.environ.get("DECKY_PLUGIN_RUNTIME_DIR") or "/tmp", "overlay.png")
 _MAX_PNG_BYTES = 6 * 1024 * 1024  # 6 MiB
+# Stacked mode: card specs + sheets for the running helper (see stack_overlay).
+_STACK_DIR = os.path.join(os.path.dirname(_OVERLAY_PNG), "stack")
 
 
 def _builtin_path(sound_id: str):
@@ -316,7 +319,8 @@ class Plugin:
             pass
 
     async def show_overlay(self, png_b64, anchor="top-center", margin=28,
-                           w=0, h=0, dur_ms=5000, anim="slide", auto_scale=True):
+                           w=0, h=0, dur_ms=5000, anim="slide", auto_scale=True,
+                           offset_x=0, offset_y=0):
         """Render the toast card OVER the running game. `png_b64` is the card as a
         base64 PNG (data: URI prefix allowed). w/h are the card's display size on a
         1280x800 screen; with `auto_scale` the helper scales them by the real output
@@ -347,11 +351,98 @@ class Plugin:
                 "--w", str(int(w)), "--h", str(int(h)),
                 "--dur-ms", str(int(dur_ms)), "--anim", anim,
                 "--auto-scale", "1" if auto_scale else "0",
+                "--offset-x", str(int(offset_x or 0)), "--offset-y", str(int(offset_y or 0)),
             ]
             self._overlay_proc = self._launch_helper(args_list)
+            self._overlay_stack = False
             return {"ok": True}
         except Exception as err:  # pylint: disable=broad-except
             decky.logger.exception("show_overlay failed")
+            return {"ok": False, "error": str(err)}
+
+    def _decode_png(self, png_b64):
+        data = png_b64 or ""
+        if data.strip().startswith("data:") and "," in data[:64]:
+            data = data.split(",", 1)[1]
+        raw = base64.b64decode(data, validate=False)
+        if not raw:
+            raise ValueError("empty png")
+        if len(raw) > _MAX_PNG_BYTES:
+            raise ValueError(f"png too large ({len(raw)} bytes)")
+        return raw
+
+    async def stack_overlay(self, card_id, png_b64, anchor="top-center", margin=28,
+                            w=0, h=0, dur_ms=5000, anim="slide", auto_scale=True,
+                            offset_x=0, offset_y=0, stack_dir="auto"):
+        """Stacked mode: show this card together with the ones already on screen.
+
+        One helper keeps running and picks up every card dropped into _STACK_DIR (a
+        spec file it deletes once read). If no helper is running, or the one running
+        does not pick the card up in time (it was just leaving), a new one starts.
+        Returns {"ok", "launched"}: launched = a new helper had to start (slower to
+        show the first frame)."""
+        try:
+            if not os.path.isfile(_HELPER):
+                return {"ok": False, "error": "overlay helper missing"}
+            raw = self._decode_png(png_b64)
+            cid = re.sub(r"[^A-Za-z0-9_-]", "", str(card_id))[:40] or str(int(time.time() * 1000))
+            os.makedirs(_STACK_DIR, exist_ok=True)
+            os.chmod(_STACK_DIR, 0o777)  # the helper (deck user) deletes what it reads
+            png_path = os.path.join(_STACK_DIR, cid + ".png")
+            with open(png_path, "wb") as file:
+                file.write(raw)
+            os.chmod(png_path, 0o666)
+            anchors = ("top-left", "top-center", "top-right",
+                       "bottom-left", "bottom-center", "bottom-right", "center")
+            spec = {
+                "id": cid, "png": png_path,
+                "anchor": anchor if anchor in anchors else "top-center",
+                "margin": int(margin), "w": int(w), "h": int(h), "dur_ms": int(dur_ms),
+                "anim": anim if anim in ("slide", "fade", "none") else "slide",
+                "auto_scale": bool(auto_scale),
+                "offset_x": int(offset_x or 0), "offset_y": int(offset_y or 0),
+                "stack_dir": stack_dir if stack_dir in ("auto", "down", "up") else "auto",
+            }
+            spec_path = os.path.join(_STACK_DIR, cid + ".json")
+            _write_atomic(spec_path, json.dumps(spec))
+            os.chmod(spec_path, 0o666)
+
+            proc = getattr(self, "_overlay_proc", None)
+            if getattr(self, "_overlay_stack", False) and proc is not None and proc.poll() is None:
+                for _ in range(20):                   # up to ~1 s for the receipt
+                    await asyncio.sleep(0.05)
+                    if not os.path.exists(spec_path):
+                        return {"ok": True, "launched": False}
+                    if proc.poll() is not None:
+                        break
+            # Start a fresh stack helper; it takes every spec in the folder, this one too.
+            self._kill_overlay()
+            for name in os.listdir(_STACK_DIR):       # leftovers of an earlier run
+                if not name.startswith(cid + "."):
+                    try:
+                        os.remove(os.path.join(_STACK_DIR, name))
+                    except OSError:
+                        pass
+            self._overlay_proc = self._launch_helper([
+                "--stack", _STACK_DIR, "--anchor", spec["anchor"], "--margin", str(int(margin)),
+            ])
+            self._overlay_stack = True
+            return {"ok": True, "launched": True}
+        except Exception as err:  # pylint: disable=broad-except
+            decky.logger.exception("stack_overlay failed")
+            return {"ok": False, "error": str(err)}
+
+    async def dismiss_stack(self, card_id):
+        """Stacked mode: play this card's exit animation now (more unlocks waiting)."""
+        try:
+            cid = re.sub(r"[^A-Za-z0-9_-]", "", str(card_id))[:40]
+            if not cid or not os.path.isdir(_STACK_DIR):
+                return {"ok": False}
+            path = os.path.join(_STACK_DIR, cid + ".dismiss")
+            _write_atomic(path, "1")
+            os.chmod(path, 0o666)
+            return {"ok": True}
+        except Exception as err:  # pylint: disable=broad-except
             return {"ok": False, "error": str(err)}
 
     async def dismiss_overlay(self):

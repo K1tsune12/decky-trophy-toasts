@@ -45,12 +45,21 @@ export interface AchSettings {
   /** When more unlocks are waiting, show each toast for this many seconds
    *  (0 = always the full duration). */
   queueSeconds: number;
+  /** Several unlocks at once: 'queue' = one after another, 'stack' = on screen
+   *  together, one below the other (one above the other for bottom positions). */
+  multiMode: 'queue' | 'stack';
+  /** Stacked mode: where each new toast goes ('auto' = below at the top of the
+   *  screen, above at the bottom). */
+  stackDir: 'auto' | 'down' | 'up';
   /** Show the achievement's description under its name. */
   showDescription: boolean;
 
   // --- appearance (ids reference themes.ts) ---
   /** Where on screen the toast appears. */
   position: string;
+  /** Custom nudge from that position, px on a 1280x800 screen (+ = right / down). */
+  offsetX: number;
+  offsetY: number;
   /** Card layout/arrangement. */
   layout: string;
   /** Theme for common unlocks. */
@@ -115,8 +124,12 @@ export const DEFAULT_SETTINGS: AchSettings = {
   overlayScale: 100,
   autoDisplayScale: true,
   queueSeconds: 4,
+  multiMode: 'queue',
+  stackDir: 'auto',
   showDescription: false,
   position: 'top-center',
+  offsetX: 0,
+  offsetY: 0,
   layout: 'standard',
   themeCommon: 'kitsune-glass',
   themeRare: 'kitsune-gold',
@@ -164,6 +177,8 @@ function hydrate(raw: Partial<AchSettings> & { durationMs?: number }): AchSettin
     gamePresets: migrateGamePresets(raw.gamePresets),
     defaultPreset: raw.defaultPreset && typeof raw.defaultPreset === 'object' ? { ...raw.defaultPreset } : {},
     customPresets: Array.isArray(raw.customPresets) ? raw.customPresets : [],
+    multiMode: raw.multiMode === 'stack' ? 'stack' : 'queue',
+    stackDir: raw.stackDir === 'down' || raw.stackDir === 'up' ? raw.stackDir : 'auto',
   };
 }
 

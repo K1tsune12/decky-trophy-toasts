@@ -18,6 +18,8 @@ import { ToastData, ToastOptions, ToastWindow, renderPreviewHtml } from './toast
 
 const w = window as any;
 const ACHIEVEMENT_ETYPE = 5;
+// How long a swallowed Steam sound call can wait for its toast (queued unlocks wait).
+const SWALLOW_KEEP_MS = 120000;
 
 function findOwner(obj: any, prop: string): any {
   let o = obj;
@@ -82,6 +84,11 @@ export class AchievementWatcher {
   private appReg?: { unregister: () => void };
   private restoreToast?: () => void;
   private restoreSound?: () => void;
+  private soundLive = false;
+  // Steam's achievement sound calls we swallowed, oldest first, so one can be
+  // replayed when our own sound does not play (see soundFallback).
+  private swallowed: Array<{ self: any; args: any[]; at: number }> = [];
+  private replaying = false;
   private pctCache = new Map<string, Record<string, number>>();
   private pctJobs = new Map<string, Promise<Record<string, number>>>();
   private netDownUntil = 0;   // after a failed request, skip the network for a while
@@ -130,6 +137,7 @@ export class AchievementWatcher {
     // `simulate` doubles as the Preview buttons' action and a safe external hook.
     w.__kitsuneAchievementToasts = {
       active: true,
+      handlesAchievementSound: () => this.handlesAchievementSound(),
       simulate: (rare: boolean) => this.simulate(!!rare),
       preview: (style: any) => this.preview(style || {}),
       currentGame: () => this.currentGame(),
@@ -266,20 +274,61 @@ export class AchievementWatcher {
       const owner = findOwner(store, 'PlayNotificationSound');
       const orig = owner?.PlayNotificationSound;
       if (typeof orig === 'function') {
-        let live = true;
+        const me = this;
         const patched = function (this: any, ...args: any[]) {
           try {
-            const s = getSettings();
-            if (live && s.enabled && s.suppressNative && isOverlayHealthy() && args?.[0]?.eType === ACHIEVEMENT_ETYPE
-              && !isProgressToast(args[0])) return;
+            if (me.handlesAchievementSound() && args?.[0]?.eType === ACHIEVEMENT_ETYPE && !isProgressToast(args[0])) {
+              const now = Date.now();
+              me.swallowed = me.swallowed.filter((x) => now - x.at < SWALLOW_KEEP_MS);
+              me.swallowed.push({ self: this, args, at: now });
+              return;
+            }
           } catch { /* ignore */ }
           return orig.apply(this, args);
         };
         try { (patched as any).toString = () => orig.toString(); } catch { /* ignore */ }
         owner.PlayNotificationSound = patched;
-        this.restoreSound = () => { live = false; if (owner.PlayNotificationSound === patched) owner.PlayNotificationSound = orig; };
+        this.soundLive = true;
+        this.restoreSound = () => { this.soundLive = false; if (owner.PlayNotificationSound === patched) owner.PlayNotificationSound = orig; };
       }
     } catch (e) { console.error('[achievement-toasts] patch PlayNotificationSound failed', e); }
+  }
+
+  /** True while we own the achievement sound: Steam's is swallowed and ours plays.
+   *  Decky Sound Toasts reads this (window.__kitsuneAchievementToasts) and leaves
+   *  achievements to us instead of playing its own sound on top. */
+  handlesAchievementSound(): boolean {
+    if (!this.soundLive || this.replaying) return false;
+    const s = getSettings();
+    return s.enabled && s.suppressNative && isOverlayHealthy();
+  }
+
+  /** Our sound did not play for an unlock (no sound set, file missing, audio
+   *  refused, or the unlock is left to Steam): replay one swallowed Steam sound
+   *  call through the whole chain, so another plugin's custom achievement sound,
+   *  or Steam's own, plays instead of silence. */
+  private soundFallback(retry = true): void {
+    const now = Date.now();
+    this.swallowed = this.swallowed.filter((x) => now - x.at < SWALLOW_KEEP_MS);
+    const rec = this.swallowed.shift();
+    if (!rec) {
+      // Steam may ask for the sound a moment after the unlock event: look again once.
+      if (retry) setTimeout(() => this.soundFallback(false), 1500);
+      return;
+    }
+    const store = w.NotificationStore;
+    if (typeof store?.PlayNotificationSound !== 'function') return;
+    this.replaying = true;
+    try { store.PlayNotificationSound.apply(rec.self, rec.args); } catch (e) {
+      console.error('[achievement-toasts] sound fallback failed', e);
+    } finally {
+      this.replaying = false;
+    }
+  }
+
+  /** One unlock's sound is settled (ours played): drop the oldest swallowed call. */
+  private soundDone(): void {
+    this.swallowed.shift();
   }
 
   private async onUnlock(p: any): Promise<void> {
@@ -289,7 +338,7 @@ export class AchievementWatcher {
     if (!s.enabled) return;
     const appid: number = p?.unAppID ?? p?.nAppID ?? p?.appid ?? 0;
     if (s.debug) console.log('[achievement-toasts] unlock event', appid, p);
-    if (!appid) return;
+    if (!appid) { this.soundFallback(); return; }
 
     const ach = await this.resolveAchievement(appid, p);
     if (s.showDescription && !ach.desc && ach.strID) ach.desc = await this.lookupDescription(appid, ach.strID);
@@ -301,7 +350,7 @@ export class AchievementWatcher {
     else if (typeof ach.flAchieved === 'number' && ach.flAchieved > 0) pct = ach.flAchieved;
 
     const rare = typeof pct === 'number' && isFinite(pct) ? pct < s.rareThreshold : false;
-    if (!rare && !s.showForCommon) return;
+    if (!rare && !s.showForCommon) { this.soundFallback(); return; }
 
     const data = this.toData(ach.name, ach.icon, pct, ach.desc);
     const opts = this.opts(rare, s, appid);
@@ -363,7 +412,9 @@ export class AchievementWatcher {
     // The resolved look carries the sound too, so a per-game preset can use its own.
     const look = resolveLook(s, rare, appid);
     const o = buildOpts(s, rare, look);
-    o.onShow = () => { void this.sound.playValue(look.sound); };
+    o.onShow = () => {
+      void this.sound.playValue(look.sound).then((ok) => { if (ok) this.soundDone(); else this.soundFallback(); });
+    };
     return o;
   }
 

@@ -14,7 +14,9 @@ interface SoundDataRes {
 }
 
 export class SoundPlayer {
-  private audio?: HTMLAudioElement;
+  // One element per sound that is playing: a new sound never cuts the tail of the
+  // previous one (several unlocks close together each get theirs).
+  private playing = new Set<HTMLAudioElement>();
   private cache = new Map<string, string>(); // source -> data: URI
 
   /** Warm the cache for both configured slots so playback is instant. */
@@ -51,11 +53,14 @@ export class SoundPlayer {
     if (uri) this.playUri(uri, effectiveVolume(slot.volume));
   }
 
-  /** Play a given slot value (the resolved per-game / preset sound). */
-  async playValue(slot?: SoundSlot): Promise<void> {
-    if (!slot || !slot.enabled || !slot.path) return;
+  /** Play a given slot value (the resolved per-game / preset sound). Resolves
+   *  true once it is playing; false when the slot is off/empty, the file could not
+   *  be loaded or the audio refused to play. */
+  async playValue(slot?: SoundSlot): Promise<boolean> {
+    if (!slot || !slot.enabled || !slot.path) return false;
     const uri = this.cache.get(slot.path) ?? (await this.preload(slot.path));
-    if (uri) this.playUri(uri, effectiveVolume(slot.volume));
+    if (!uri) return false;
+    return this.playUri(uri, effectiveVolume(slot.volume));
   }
 
   /** Play a specific slot regardless of the rare flag (used by the Test buttons). */
@@ -66,20 +71,24 @@ export class SoundPlayer {
     if (uri) this.playUri(uri, effectiveVolume(slot.volume));
   }
 
-  private playUri(uri: string, volume: number): void {
+  private playUri(uri: string, volume: number): Promise<boolean> {
     try {
-      if (!this.audio) this.audio = new Audio();
-      this.audio.src = uri;
-      this.audio.volume = Math.max(0, Math.min(1, volume));
-      this.audio.currentTime = 0;
-      void this.audio.play();
+      const audio = new Audio(uri);
+      audio.volume = Math.max(0, Math.min(1, volume));
+      const done = () => { this.playing.delete(audio); };
+      audio.addEventListener('ended', done);
+      audio.addEventListener('error', done);
+      this.playing.add(audio);
+      return audio.play().then(() => true, () => { done(); return false; });
     } catch (e) {
       console.error('[achievement-toasts] failed to play sound', e);
+      return Promise.resolve(false);
     }
   }
 
   deinit(): void {
-    this.audio = undefined;
+    this.playing.forEach((a) => { try { a.pause(); } catch { /* ignore */ } });
+    this.playing.clear();
     this.cache.clear();
   }
 }

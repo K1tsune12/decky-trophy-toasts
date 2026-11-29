@@ -296,6 +296,12 @@ const ANCHORS = new Set([
   'bottom-left', 'bottom-center', 'bottom-right', 'center',
 ]);
 
+/** A valid offset in 1280x800 px (anything else = 0). */
+function offsetOf(v: unknown): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.max(-1280, Math.min(1280, Math.round(n))) : 0;
+}
+
 function animFor(animId: string): 'slide' | 'fade' {
   return animId === 'fade' || animId === 'glow-in' ? 'fade' : 'slide';
 }
@@ -313,7 +319,7 @@ async function pushOverlay(card: Card, opts: ToastOptions): Promise<boolean> {
   const res: any = await call(
     'show_overlay', card.png, anchor, 28,
     size.w, size.h, Math.max(2000, opts.durationMs), animFor(opts.animId),
-    opts.autoDisplayScale !== false,
+    opts.autoDisplayScale !== false, offsetOf(opts.offsetX), offsetOf(opts.offsetY),
   );
   if (res && res.ok === false) {
     console.error('[trophy-toasts] show_overlay backend error', res.error);
@@ -399,9 +405,162 @@ async function processQueue(): Promise<void> {
   }
 }
 
-/** Enqueue a toast for over-game display; they play one at a time, in order.
+// --- Stacked mode: several toasts on screen together --------------------------
+// One helper stays up and draws every card, one below the other (one above the
+// other for bottom positions). Unlocks that arrive together come in a moment apart
+// (STACK_STAGGER_MS). Up to MAX_STACK at once, as long as they fit; the rest wait,
+// and while they wait for room the cards on screen are cut down to the user's
+// "seconds per toast when queued", exactly like the one-at-a-time queue.
+const MAX_STACK = 3;
+const STACK_GAP = 12;                       // between cards, 1280x800 px (helper: same)
+const STACK_SCREEN_H = 800;                 // the 1280x800 frame sizes are given in
+const STACK_EDGE = 8;                       // a stack keeps this far from the screen edge
+// Unlocks that arrive together come in one after another, this far apart, so each
+// card gets its own entrance and its own sound (all at once, the sounds pile up).
+const STACK_STAGGER_MS = 1200;
+interface StackItem extends QueueItem { card?: Card | null; }
+interface OnScreen { id: string; h: number; shownAt: number; endAt: number; natural: number; leaving: number; }
+const stackQueue: StackItem[] = [];
+const onScreen: OnScreen[] = [];
+let stacking = false;
+let stackSeq = 0;
+let lastStackedAt = 0;
+
+function stackUsed(): number {
+  return onScreen.reduce((sum, c, i) => sum + c.h + (i ? STACK_GAP : 0), 0);
+}
+
+/** Which way the stack grows for these options (mirrors the helper's stack_dir). */
+function stackDirOf(opts: ToastOptions): 'down' | 'up' | 'center' {
+  if (opts.stackDir === 'down' || opts.stackDir === 'up') return opts.stackDir;
+  if (opts.position === 'center') return 'center';
+  return opts.position.startsWith('bottom') ? 'up' : 'down';
+}
+
+/** Height a stack can take, given where its first card sits (position + offset) and
+ *  the way it grows. Mirrors the helper's layout in 1280x800 px, so a card is only
+ *  sent when it fits and the helper never has to squeeze the stack. */
+function stackRoom(opts: ToastOptions, firstH: number): number {
+  const dir = stackDirOf(opts);
+  if (dir === 'center') return STACK_SCREEN_H - 2 * 28;
+  const base = opts.position.startsWith('bottom') ? STACK_SCREEN_H - 28 - firstH
+    : opts.position === 'center' ? (STACK_SCREEN_H - firstH) / 2 : 28 + 12;
+  const y = Math.max(0, Math.min(STACK_SCREEN_H - firstH, base + offsetOf(opts.offsetY)));
+  return dir === 'down' ? STACK_SCREEN_H - STACK_EDGE - y : y + firstH - STACK_EDGE;
+}
+
+/** Cards waiting for room: shorten the ones on screen (never below what each has
+ *  already shown), oldest first. */
+function shortenStack(): void {
+  const secs = getSettings().queueSeconds;
+  if (!stackQueue.length || !(secs > 0)) return;
+  const now = Date.now();
+  for (const c of onScreen) {
+    if (c.leaving) continue;
+    const end = Math.max(c.shownAt + secs * 1000, now + 150);
+    if (end < c.endAt) c.endAt = end;
+  }
+}
+
+async function runStack(): Promise<void> {
+  if (stacking) return;
+  stacking = true;
+  try {
+    while (stackQueue.length || onScreen.length) {
+      const now = Date.now();
+      // Cards cut short: ask the helper for their exit now.
+      for (const c of onScreen) {
+        if (!c.leaving && c.endAt < c.natural - 300 && now >= c.endAt) {
+          c.leaving = now + EXIT_MS + 60;
+          try { await call('dismiss_stack', c.id); } catch { /* ignore */ }
+        }
+      }
+      // Cards whose time is over have left the helper's stack (the others glide in).
+      for (let i = onScreen.length - 1; i >= 0; i--) {
+        const c = onScreen[i];
+        if ((c.leaving && now >= c.leaving) || (!c.leaving && now >= c.natural + 60)) onScreen.splice(i, 1);
+      }
+      const next = stackQueue[0];
+      if (next) {
+        // Rendered ahead (also during the stagger pause), so it shows on time. A render
+        // already running elsewhere (the Studio's parity check) is waited out, not a failure.
+        if (next.card === undefined && rendering) { await sleep(100); continue; }
+        if (next.card === undefined) next.card = await renderCard(next.data, next.opts);
+        if (!next.card) {
+          stackQueue.shift();
+          try { next.onFail?.(); } catch { /* ignore */ }
+          continue;
+        }
+        const size = displaySize(next.card.w, next.card.h, next.opts.overlayScale);
+        const room = onScreen.length < MAX_STACK
+          && (!onScreen.length || stackUsed() + STACK_GAP + size.h <= stackRoom(next.opts, onScreen[0].h));
+        if (!room) {
+          shortenStack();           // waiting for room: the ones on screen go sooner
+        } else if (Date.now() - lastStackedAt >= STACK_STAGGER_MS) {
+          stackQueue.shift();
+          await showStacked(next, next.card, size);
+          continue;
+        }
+      }
+      await sleep(100);
+    }
+  } finally {
+    stacking = false;
+  }
+}
+
+async function showStacked(item: StackItem, card: Card, size: { w: number; h: number }): Promise<void> {
+  const opts = item.opts;
+  const anchor = ANCHORS.has(opts.position) ? opts.position : 'top-center';
+  const dur = Math.max(2000, opts.durationMs);
+  stackSeq += 1;
+  const id = `${Date.now().toString(36)}${stackSeq}`;
+  let res: any = null;
+  try {
+    res = await call('stack_overlay', id, card.png, anchor, 28, size.w, size.h, dur,
+      animFor(opts.animId), opts.autoDisplayScale !== false, offsetOf(opts.offsetX), offsetOf(opts.offsetY),
+      opts.stackDir || 'auto');
+  } catch (e) {
+    res = { ok: false, error: String(e) };
+  }
+  if (!res || res.ok === false) {
+    console.error('[trophy-toasts] stack_overlay failed', res && res.error);
+    overlayHealthy = false;
+    try { item.onFail?.(); } catch { /* ignore */ }
+    return;
+  }
+  // A helper that had to start takes a moment to put up its first frame; one that
+  // was running already shows the card by the time the call returns.
+  const delay = res.launched ? HELPER_STARTUP_MS : 30;
+  lastStackedAt = Date.now() + delay;
+  const onShow = opts.onShow;
+  if (onShow) setTimeout(() => { try { onShow(); } catch { /* ignore */ } }, delay);
+  const shownAt = Date.now() + delay;
+  onScreen.push({ id, h: size.h, shownAt, endAt: shownAt + dur, natural: shownAt + dur, leaving: 0 });
+  overlayHealthy = true;
+  if (res.launched) {
+    // A helper that died right after launch never showed anything.
+    setTimeout(() => {
+      void (call('overlay_alive') as Promise<any>).then((r) => {
+        if (r && r.alive === false && onScreen.some((c) => c.id === id)) {
+          overlayHealthy = false;
+          onScreen.length = 0;
+          try { item.onFail?.(); } catch { /* ignore */ }
+        }
+      }).catch(() => { /* assume ok */ });
+    }, HELPER_STARTUP_MS + 500);
+  }
+}
+
+/** Enqueue a toast for over-game display. One at a time, in order (default), or
+ *  stacked on screen together (the "several at once" setting).
  *  `onFail` runs for an item the overlay couldn't show (e.g. helper unavailable). */
 export function enqueueOverlay(data: ToastData, opts: ToastOptions, onFail?: () => void): void {
+  if ((getSettings().multiMode === 'stack' || stacking) && !processing) {
+    stackQueue.push({ data, opts, onFail });
+    void runStack();
+    return;
+  }
   queue.push({ data, opts, onFail });
   shortenForQueue();
   void processQueue();
@@ -410,6 +569,8 @@ export function enqueueOverlay(data: ToastData, opts: ToastOptions, onFail?: () 
 /** Drop everything still waiting (plugin unload). */
 export function clearOverlayQueue(): void {
   queue.length = 0;
+  stackQueue.length = 0;
+  onScreen.length = 0;
 }
 
 /** Stop the current over-game overlay. */

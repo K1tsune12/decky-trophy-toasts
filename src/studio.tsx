@@ -158,6 +158,12 @@ export function TrophyStudio() {
     }
   };
   const testOnScreen = () => { try { w.__kitsuneAchievementToasts?.simulate?.(rareTier); } catch { /* ignore */ } };
+  // Three unlocks at once (common, rare, common): shows the stack's direction and room.
+  const testBurst = () => {
+    [false, true, false].forEach((rare, i) => setTimeout(() => {
+      try { w.__kitsuneAchievementToasts?.simulate?.(rare); } catch { /* ignore */ }
+    }, i * 150));
+  };
   // Replay the in-panel preview; optionally play the tier's sound alongside it.
   const replay = () => { bump(); if (previewSound) { try { void runtime.sound?.play(rareTier); } catch { /* ignore */ } } };
 
@@ -245,6 +251,21 @@ export function TrophyStudio() {
         <Dropdown label={t('appearance.position')} disabled={!s.enabled} value={s.position}
           options={POSITIONS.map((p) => ({ data: p.id, label: t(`pos.${p.id}` as any) }))}
           onChange={(v) => update({ position: v })} />
+        <PanelSectionRow>
+          <SliderField label={t('behavior.offsetX')} description={t('behavior.offsetDesc')} disabled={!s.enabled}
+            value={s.offsetX} min={-600} max={600} step={5} showValue onChange={(v) => update({ offsetX: v })} />
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <SliderField label={t('behavior.offsetY')} disabled={!s.enabled}
+            value={s.offsetY} min={-400} max={400} step={5} showValue onChange={(v) => update({ offsetY: v })} />
+        </PanelSectionRow>
+        {(s.offsetX || s.offsetY) ? (
+          <PanelSectionRow>
+            <ButtonItem layout="below" disabled={!s.enabled} onClick={() => update({ offsetX: 0, offsetY: 0 })}>
+              {t('behavior.offsetReset')}
+            </ButtonItem>
+          </PanelSectionRow>
+        ) : null}
         <Dropdown label={t('appearance.layout')} disabled={!s.enabled} value={s.layout}
           options={LAYOUTS.map((l) => ({ data: l.id, label: t(`layout.${l.id}` as any) }))}
           onChange={(v) => { update({ layout: v }); bump(); }} />
@@ -297,6 +318,28 @@ export function TrophyStudio() {
             disabled={!s.enabled} value={s.rareThreshold} min={1} max={50} step={1} showValue
             onChange={(v) => update({ rareThreshold: v })} />
         </PanelSectionRow>
+        <Dropdown label={t('behavior.multi')} disabled={!s.enabled} value={s.multiMode}
+          options={[
+            { data: 'queue', label: t('behavior.multiQueue') },
+            { data: 'stack', label: t('behavior.multiStack') },
+          ]}
+          onChange={(v) => update({ multiMode: v === 'stack' ? 'stack' : 'queue' })} />
+        <div style={{ fontSize: 12, opacity: 0.6, padding: '0 0 6px' }}>{t('behavior.multiDesc')}</div>
+        {s.multiMode === 'stack' ? (
+          <>
+            <Dropdown label={t('behavior.stackDir')} disabled={!s.enabled} value={s.stackDir}
+              options={[
+                { data: 'auto', label: t('behavior.stackDirAuto') },
+                { data: 'down', label: t('behavior.stackDirDown') },
+                { data: 'up', label: t('behavior.stackDirUp') },
+              ]}
+              onChange={(v) => update({ stackDir: v === 'down' || v === 'up' ? v : 'auto' })} />
+            <div style={{ fontSize: 12, opacity: 0.6, padding: '0 0 6px' }}>{t('behavior.stackDirDesc')}</div>
+            <PanelSectionRow>
+              <ButtonItem layout="below" disabled={!s.enabled} onClick={testBurst}>{t('behavior.testBurst')}</ButtonItem>
+            </PanelSectionRow>
+          </>
+        ) : null}
         <PanelSectionRow>
           <SliderField label={t('behavior.queue')} description={t('behavior.queueDesc')}
             disabled={!s.enabled} value={s.queueSeconds} min={0} max={10} step={1} showValue

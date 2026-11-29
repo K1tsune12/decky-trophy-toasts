@@ -33,21 +33,25 @@ completely different. 🦊
 - 🎨 **Deeply customizable** — **14 themes**, **4 layouts**, **9 entrance effects**, **6 screen positions**,
   accent color, **grouped effects** (one outline + one particle style + free "flair"), and an
   **effect color** for the flash and particles — all set **separately for common and rare** unlocks.
+  Particles (confetti, blood rain) keep going for the whole toast.
 - 🔤 **Fonts** — pick a font per tier: system stacks plus display fonts (Orbitron, Russo One, Audiowide,
   Press Start 2P, Cinzel, Nunito, Teko).
 - 🎮 **Per-game presets** — give specific games their own look *and sound*; every other game uses the
   **default preset** you pick.
 - 📏 **Size & screens** — a size control for the over-game toast, and automatic scaling by the real
   output resolution so it keeps the same relative size on a dock or a TV.
-- 💬 **Description (optional)** — show the achievement's description under its name.
+- 💬 **Description (optional)** — show the achievement's description under its name (up to 3 lines).
 - 🔊 **Sounds** — separate, configurable sounds for common and rare (bundled sounds or your own files),
-  with per-sound and master volume.
+  with per-sound and master volume. If our sound cannot play (file missing or unreadable, or no sound
+  set for that look), the usual achievement sound plays instead of silence.
 - 🔕 **Replaces Steam's popup** — optionally hides Steam's small achievement toast and native sound so
   only this one shows. No doubled popup or sound. If the over-game overlay can't run on a system,
   Steam's own toast is left on, so an unlock is never missed.
 - 📝 **Full name, always** — long names wrap to as many lines as needed; the toast sizes to fit.
-  Adjustable on-screen duration, and a **queue** so several unlocks play one after another — with a
-  setting for how many seconds each one gets while others are waiting.
+  Adjustable on-screen duration.
+- 🧱 **Several unlocks at once** — your choice: one after another (a queue), or **stacked** on screen
+  together, one below the other (one above the other when the toast sits at the bottom), up to 3 at a
+  time. Either way, a setting decides how many seconds each one gets while others are waiting.
 - 🌍 **Languages** — English and Brazilian Portuguese, following the system language by default.
 
 > ℹ️ **Works offline.** The display fonts ship inside the plugin (SIL OFL, see `assets/fonts/OFL.txt`) —
@@ -71,8 +75,9 @@ Crimson Ember · Vampyr · Halloween · Ghost · Toxic · Frostbite · Minimal �
 
 ## 🧩 Works great with the other Kitsune plugins
 
-- 🔔 **Decky Sound Toasts** — per-category notification sounds. Fully independent; when this plugin is
-  active it takes over achievement sounds, so Sound Toasts won't double up.
+- 🔔 **Decky Sound Toasts** — per-category notification sounds. Fully independent; while this plugin
+  plays its own achievement sound, Sound Toasts skips its achievement sound, so they never double up.
+  If our sound fails, Sound Toasts' achievement sound plays instead.
 - 📍 **Decky Position Toasts** — moves/animates Steam's *other* notification toasts. It doesn't touch
   this one (separate window), so the two never interfere.
 

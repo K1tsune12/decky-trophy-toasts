@@ -16,10 +16,12 @@ Key points (all validated on-device):
   * an empty input region makes the window click-through so game input is intact.
 
 Usage:
-  overlay_helper.py --png PATH --x X --y Y --w W --h H --dur-ms MS
+  overlay_helper.py --png PATH --w W --h H --dur-ms MS [--anchor A] [--margin M]
                     [--screen-w SW] [--screen-h SH] [--anim slide|fade|none]
+  overlay_helper.py --stack DIR ...   (several cards at once, see main())
 """
 import argparse
+import json
 import math
 import os
 import signal
@@ -27,6 +29,7 @@ import subprocess
 import sys
 import time
 import traceback
+import types
 
 import cairo
 import gi
@@ -110,7 +113,7 @@ def log(msg):
 
 def parse_args():
     p = argparse.ArgumentParser()
-    p.add_argument("--png", required=True)
+    p.add_argument("--png", default="", help="the card sheet (optional with --stack)")
     p.add_argument("--w", type=int, default=0, help="draw width (0 = PNG width)")
     p.add_argument("--h", type=int, default=0, help="draw height (0 = PNG height)")
     p.add_argument("--dur-ms", type=int, default=5000)
@@ -121,6 +124,10 @@ def parse_args():
                             "bottom-left", "bottom-center", "bottom-right",
                             "center"])
     p.add_argument("--margin", type=int, default=28)
+    p.add_argument("--offset-x", type=int, default=0,
+                   help="nudge from the anchor, px on a 1280x800 screen (+ = right)")
+    p.add_argument("--offset-y", type=int, default=0,
+                   help="nudge from the anchor, px on a 1280x800 screen (+ = down)")
     p.add_argument("--anim", default="slide", choices=["slide", "fade", "none"])
     p.add_argument("--auto-scale", type=int, default=0,
                    help="1 = scale the card by the real screen size (w/h/margin are for 1280x800)")
@@ -129,6 +136,9 @@ def parse_args():
     p.add_argument("--mirror-test", default="",
                    help="test harness: xid (hex) of a window to mirror; writes its used region to "
                         "--dump-dir as mirror.png and exits without showing anything")
+    p.add_argument("--stack", default="",
+                   help="live stack: keep running and also show the cards (<id>.json specs) the "
+                        "backend drops into this folder, one below the other")
     p.add_argument("--dump-dir", default="", help="test harness: write frames here and exit")
     p.add_argument("--dump-times", default="", help="comma-separated ms for --dump-dir")
     return p.parse_args()
@@ -241,6 +251,77 @@ def sample_accent(pixbuf):
         return gold
     except Exception:  # noqa: BLE001  pylint: disable=broad-except
         return gold
+
+
+# While gamescope's conditional blur is on (GAMESCOPE_BLUR_MODE 1: Steam menus, or a
+# plugin such as Midnight Glass Overlay), it blurs the game behind every overlay pixel
+# whose opacity is above 5%. A soft glow fades through that threshold, so the blur
+# would also show around the card, with an edge that moves as the glow pulses. Its
+# layers are premultiplied, so a pixel with colour and zero opacity is pure light added
+# on top of the game: drawn that way, glows still shine but never trigger the blur, and
+# only the card itself (opaque enough) gets the frosted background.
+LIGHT = {"on": False}
+
+
+def light_copy(surf):
+    """The same pixels with opacity zero (premultiplied colour kept): pure light."""
+    surf.flush()
+    w, h, stride = surf.get_width(), surf.get_height(), surf.get_stride()
+    buf = bytearray(bytes(surf.get_data()))
+    buf[3::4] = bytes(len(buf) // 4)                  # ARGB32 little-endian: B, G, R, A
+    out = cairo.ImageSurface.create_for_data(buf, cairo.FORMAT_ARGB32, w, h, stride)
+    return out, buf                                   # keep the buffer alive with it
+
+
+class BlurWatch:
+    """Reads gamescope's blur mode from the root window (one X connection, reused)."""
+
+    def __init__(self):
+        import ctypes  # pylint: disable=import-outside-toplevel
+        self.ct = ctypes
+        self.x11 = None
+        self.dpy = None
+        try:
+            x11 = ctypes.CDLL("libX11.so.6")
+            vp, ul = ctypes.c_void_p, ctypes.c_ulong
+            x11.XOpenDisplay.restype = vp
+            x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+            x11.XDefaultRootWindow.restype = ul
+            x11.XDefaultRootWindow.argtypes = [vp]
+            x11.XInternAtom.restype = ul
+            x11.XInternAtom.argtypes = [vp, ctypes.c_char_p, ctypes.c_int]
+            x11.XGetWindowProperty.argtypes = [
+                vp, ul, ul, ctypes.c_long, ctypes.c_long, ctypes.c_int, ul,
+                ctypes.POINTER(ul), ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ul),
+                ctypes.POINTER(ul), ctypes.POINTER(ctypes.POINTER(ul))]
+            x11.XFree.argtypes = [vp]
+            self.dpy = x11.XOpenDisplay(None)
+            if self.dpy:
+                self.x11 = x11
+                self.root = x11.XDefaultRootWindow(self.dpy)
+                self.atom = x11.XInternAtom(self.dpy, b"GAMESCOPE_BLUR_MODE", 0)
+        except Exception as err:  # noqa: BLE001  pylint: disable=broad-except
+            log("blur watch unavailable: " + str(err))
+            self.x11 = None
+
+    def mode(self):
+        if self.x11 is None:
+            return 0
+        ct, ul = self.ct, self.ct.c_ulong
+        kind, fmt, count, after = ul(), ct.c_int(), ul(), ul()
+        data = ct.POINTER(ul)()
+        try:
+            status = self.x11.XGetWindowProperty(self.dpy, self.root, self.atom, 0, 1, 0, 0,
+                                                 ct.byref(kind), ct.byref(fmt), ct.byref(count),
+                                                 ct.byref(after), ct.byref(data))
+        except Exception:  # noqa: BLE001  pylint: disable=broad-except
+            return 0
+        value = 0
+        if status == 0 and data:
+            if count.value >= 1 and fmt.value == 32:
+                value = int(data[0]) & 0xFFFFFFFF
+            self.x11.XFree(data)
+        return value
 
 
 def set_overlay_atom(xid):
@@ -462,17 +543,17 @@ class OverlayMirror:
         cr.paint_with_alpha(self.alpha)
 
 
-def main():
-    args = parse_args()
-    log("start png=%s anchor=%s wh=%dx%d dur=%d" % (args.png, args.anchor, args.w, args.h, args.dur_ms))
-    Gtk.init(None)
-    log("gtk init ok")
+def load_card(a, screen_w, screen_h):
+    """Decode one card sheet and build its CSS-faithful animation engine.
 
+    `a` carries png, w, h, dur_ms, anim, auto_scale and margin (the helper's
+    command line, or one spec of a live stack). Returns the card's display size and
+    render_at(cr, el, ox, oy), which draws it at time el (ms since it appeared)."""
     try:
-        sheet = GdkPixbuf.Pixbuf.new_from_file(args.png)
+        sheet = GdkPixbuf.Pixbuf.new_from_file(a.png)
     except Exception as err:  # noqa: BLE001  pylint: disable=broad-except
         log("cannot load png: " + str(err))
-        sys.exit(2)
+        raise
 
     # The PNG is the static card plus a few flag rows at the bottom that carry the
     # effect config (which effects to animate). Crop those off and decode them.
@@ -490,22 +571,15 @@ def main():
     # Real output size. w/h/margin arrive sized for the Deck's 1280x800; on a dock or
     # a TV (--auto-scale) everything is scaled by the actual resolution so the toast
     # keeps the same relative size.
-    try:
-        _scr = Gdk.Screen.get_default()
-        _dsw, _dsh = _scr.get_width(), _scr.get_height()
-    except Exception:  # noqa: BLE001  pylint: disable=broad-except
-        _dsw, _dsh = 1280, 800
-    screen_w = args.screen_w or _dsw or 1280
-    screen_h = args.screen_h or _dsh or 800
     ui_k = 1.0
-    if args.auto_scale:
+    if a.auto_scale:
         ui_k = max(0.5, min(4.0, min(screen_w / 1280.0, screen_h / 800.0)))
-    card_w = float(args.w or sheet_w) * ui_k
-    card_h = float(args.h or card_src_h) * ui_k
+    card_w = float(a.w or sheet_w) * ui_k
+    card_h = float(a.h or card_src_h) * ui_k
     fit = min(1.0, (screen_w * 0.94) / card_w, (screen_h * 0.6) / card_h)   # always fits
     card_w = max(1, int(round(card_w * fit)))
     card_h = max(1, int(round(card_h * fit)))
-    margin = int(round(args.margin * ui_k))
+    margin = int(round(a.margin * ui_k))
 
     def _layer(index):
         pb = sheet.new_subpixbuf(0, index * card_src_h, sheet_w, card_src_h)
@@ -578,27 +652,7 @@ def main():
         % ({k: v for k, v in flags.items() if v and k != "radius"}, card_w, card_h,
            accent[0], accent[1], accent[2], disp_radius))
 
-    win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
-    win.set_decorated(False)
-    win.set_resizable(False)
-    win.set_accept_focus(False)
-    win.set_skip_taskbar_hint(True)
-    win.set_skip_pager_hint(True)
-    win.set_app_paintable(True)
-    win.set_keep_above(True)
 
-    screen = win.get_screen()
-    visual = screen.get_rgba_visual()
-    log("rgba_visual=%s" % (visual is not None))
-    if visual is not None:
-        win.set_visual(visual)
-
-    win.set_default_size(screen_w, screen_h)
-
-    pos_x, pos_y = anchor_xy(args.anchor, margin, screen_w, screen_h, card_w, card_h)
-    log("screen=%dx%d card=%dx%d pos=%d,%d" % (screen_w, screen_h, card_w, card_h, pos_x, pos_y))
-
-    anim = {"start": time.monotonic()}
     anim_id = flags.get("anim", "slide-down")
     fxset = flags.get("fx", set())
     ambient = flags.get("ambient", "")
@@ -687,32 +741,77 @@ def main():
     # sigma = d/2). Used for box-shadow / drop-shadow / text-shadow. Cached.
     _soft_cache = {}
 
+    _BINOMIAL = ((-2, 1.0 / 16), (-1, 4.0 / 16), (0, 6.0 / 16), (1, 4.0 / 16), (2, 1.0 / 16))
+
+    def _blur_pass(src, sw, sh, dx, dy):
+        """One 5-tap binomial pass (std dev 1 px) along (dx, dy); premultiplied ADD."""
+        out = cairo.ImageSurface(cairo.FORMAT_ARGB32, sw, sh)
+        c = cairo.Context(out)
+        c.set_operator(cairo.OPERATOR_ADD)
+        for k, wgt in _BINOMIAL:
+            c.set_source_surface(src, k * dx, k * dy)
+            c.paint_with_alpha(wgt)
+        out.flush()
+        return out
+
     def soft(key, sigma, w, h, draw):
+        """The shape `draw` paints, blurred with a gaussian of std dev `sigma` (px).
+
+        Drawn at a reduced size (sigma / 1.5 per px), blurred there with two binomial
+        passes per axis (a near-perfect gaussian of ~1.4 px), then scaled back up
+        bilinearly: smooth and round at any size, unlike one coarse downscale (which
+        made blocky glows that also changed shape from one size to the next). Built
+        once per size and cached; animate strength, not size, for smooth pulses."""
         sq = max(0.0, round(sigma * 2.0) / 2.0)
         ck = (key, sq)
         hit = _soft_cache.get(ck)
         if hit is not None:
             return hit
-        m = int(3 * sq) + 3
-        d = max(1.0, 2.0 * sq)
-        sw = max(1, int((w + 2 * m) / d) + 2)
-        sh = max(1, int((h + 2 * m) / d) + 2)
+        m = int(3 * sq) + 6
+        d = max(1.0, sq / 1.5)
+        sw = max(1, int((w + 2 * m) / d) + 6)
+        sh = max(1, int((h + 2 * m) / d) + 6)
         surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, sw, sh)
         c = cairo.Context(surf)
         c.scale(1.0 / d, 1.0 / d)
         c.translate(m, m)
         draw(c)
         surf.flush()
+        if sq > 0.5:
+            for _ in range(2):
+                surf = _blur_pass(surf, sw, sh, 1, 0)
+                surf = _blur_pass(surf, sw, sh, 0, 1)
         hit = (surf, d, m)
         if len(_soft_cache) > 600:
             _soft_cache.clear()
+            _light_cache.clear()
         _soft_cache[ck] = hit
         return hit
+
+    _light_cache = {}
+
+    def _light(st, color=None):
+        """`st` as pure light (see LIGHT): its own colours, or tinted with `color`."""
+        ck = (id(st), color)
+        hit = _light_cache.get(ck)
+        if hit is None:
+            surf = st[0]
+            if color is not None:
+                tinted = cairo.ImageSurface(cairo.FORMAT_ARGB32, surf.get_width(), surf.get_height())
+                c = cairo.Context(tinted)
+                c.set_source_rgb(*color)
+                c.mask_surface(surf, 0, 0)
+                surf = tinted
+            hit = light_copy(surf)
+            _light_cache[ck] = hit
+        return hit[0]
 
     def paint_soft(cr, st, alpha, ox=0.0, oy=0.0):
         if alpha <= 0.001:
             return
         surf, d, m = st
+        if LIGHT["on"]:
+            surf = _light(st)
         cr.save()
         cr.translate(ox - m, oy - m)
         cr.scale(d, d)
@@ -762,9 +861,9 @@ def main():
         "glow-in": (550, EASE_OUT, {"op": [(0, 0.0), (1, 1.0)], "s": [(0, 1.05), (1, 1.0)],
                                     "br": [(0, 0.8), (1, 0.0)]}),
     }
-    enter_on = args.anim != "none"
+    enter_on = a.anim != "none"
     exit_ms = 340.0 if enter_on else 0.0               # CSS kf_out .34s ease-in
-    tm = {"hold_end": max(0.0, args.dur_ms - exit_ms), "done": False}
+    tm = {"hold_end": max(0.0, a.dur_ms - exit_ms), "done": False}
 
     def card_state(el):
         """(opacity, tx, ty, scale, rotateX deg, brightness+) of the card at time el."""
@@ -814,11 +913,13 @@ def main():
         cr.restore()
 
     def fx_card_glow(el, cr):
-        if rare:                                       # trglow 2.3s ease-in-out .5s infinite
-            p = prog(el, 2300, 500, infinite=True, fill=False)
+        if rare:                                       # trglow 2.6s ease-in-out .5s infinite
+            p = prog(el, 2600, 500, infinite=True, fill=False)
             if p is not None:
+                # a tight and a wide glow of fixed size, cross-fading: a calm breath
                 s_ = kf(p, [(0, 0.0), (0.5, 1.0), (1, 0.0)], EASE_IN_OUT)
-                card_shadow(cr, accent_b, 0.42 + 0.30 * s_, 14.0 + 20.0 * s_)
+                card_shadow(cr, accent_b, 0.12 + 0.36 * s_, 30.0)
+                card_shadow(cr, accent_b, 0.48 + 0.14 * s_, 12.0)
                 return
         if has_card_glow:                              # static: box-shadow 0 0 16px glow
             card_shadow(cr, glow_col, glow_a, 16.0)
@@ -887,6 +988,12 @@ def main():
         cr.save()
         cr.translate(-m, -m)
         cr.scale(d, d)
+        if LIGHT["on"]:
+            cr.set_source_surface(_light(st, tuple(color)), 0, 0)
+            cr.get_source().set_filter(cairo.FILTER_BILINEAR)
+            cr.paint_with_alpha(min(1.0, alpha))
+            cr.restore()
+            return
         cr.set_source_rgba(color[0], color[1], color[2], min(1.0, alpha))
         pat = cairo.SurfacePattern(surf)
         pat.set_filter(cairo.FILTER_BILINEAR)
@@ -901,17 +1008,17 @@ def main():
         cr.stroke()
 
     def fx_edgepulse(el, cr):
-        # CSS .epulse rect: stroke accB 2.5px; epulse 1.9s ease-in-out infinite:
-        # 0/100% drop-shadow(0 0 2px accB) opacity .78 ; 50% drop-shadow(0 0 6px accB)
-        # drop-shadow(0 0 13px accA) opacity 1.
-        p = prog(el, 1900, infinite=True)
+        # CSS .epulse rect: stroke accB 2.5px; epulse 2.6s ease-in-out infinite:
+        # 0/100% drop-shadow(0 0 4px accB .55) drop-shadow(0 0 13px accA .15) opacity .86
+        # 50%    drop-shadow(0 0 4px accB 1)   drop-shadow(0 0 13px accA .85) opacity 1
+        # Both glows keep their size; only their strength breathes (smooth, no throb).
+        p = prog(el, 2600, infinite=True)
         s_ = kf(p, [(0, 0.0), (0.5, 1.0), (1, 0.0)], EASE_IN_OUT)
-        op = 0.78 + 0.22 * s_
+        op = 0.86 + 0.14 * s_
         w = 2.5 * S
         cr.push_group()
-        if s_ > 0.01:
-            _paint_tinted(cr, _edge_soft("ds13", 13.0 * s_ * S / 2.0, w), accent, s_)
-        _paint_tinted(cr, _edge_soft("ds2", (2.0 + 4.0 * s_) * S / 2.0, w), accent_b, 1.0)
+        _paint_tinted(cr, _edge_soft("ds13", 13.0 * S / 2.0, w), accent, 0.15 + 0.70 * s_)
+        _paint_tinted(cr, _edge_soft("ds4", 4.0 * S / 2.0, w), accent_b, 0.55 + 0.45 * s_)
         _edge_stroke(cr, accent_b, 1.0, w)
         cr.pop_group_to_source()
         cr.paint_with_alpha(op)
@@ -975,6 +1082,8 @@ def main():
             gx.set_source_rgba(core[0], core[1], core[2], 1.0)
             gx.stroke()
         gsurf.flush()
+        if LIGHT["on"]:                                     # pure light under gamescope blur
+            gsurf, _gbuf = light_copy(gsurf)
         cr.save()
         cr.translate(-margin, -margin)
         cr.scale(down, down)
@@ -1088,14 +1197,15 @@ def main():
     CONF_X = [10, 24, 38, 52, 66, 80, 92]
 
     def fx_confetti(el, cr):
-        # CSS .conf: 6x9 pieces, ONE burst: conf 1.5s ease-in both, delay i*.07s:
-        # top -10px -> 112%, rotate 0 -> 380deg, opacity 0 -> 1 (10%) -> 0.
+        # CSS .conf: 6x9 pieces, conf (1.5 + (i%3)*.2)s ease-in infinite both,
+        # delay i*.07s: top -10px -> 112%, rotate 0 -> 380deg, opacity 0 -> 1 (10%) -> 0.
+        # Keeps falling for the whole toast; the varied speeds keep it from looping as a block.
         cols = [fxcol] if fxcol else [hx("ffd166"), hx("ff7a1a"), hx("4fb6ff"),
                                       hx("9cff9c"), hx("ff6ad0"), hx("c89cff")]
         cr.save()
         clip_card(cr)
         for i, lx in enumerate(CONF_X):
-            p = prog(el, 1500, i * 70)
+            p = prog(el, 1500 + (i % 3) * 200, i * 70, infinite=True)
             op = kf(p, [(0, 0.0), (0.1, 1.0), (1, 0.0)], EASE_IN)
             if op <= 0.01:
                 continue
@@ -1124,17 +1234,18 @@ def main():
         c.close_path()
 
     def fx_bloodrain(el, cr):
-        # CSS .brain: 5x9 droplets, ONE burst: brain 1.5s ease-in both, delay i*.09s:
-        # top -12px -> 112%, opacity 0 -> 1 (12%) -> .15; #5a0000 -> blood, glow 4px.
+        # CSS .brain: 5x9 droplets, brain (1.4 + (i%4)*.18)s ease-in infinite both,
+        # delay i*.09s: top -12px -> 112%, opacity 0 -> 1 (12%) -> .15; #5a0000 ->
+        # blood, glow 4px. Rains for the whole toast.
         bc = fxcol or hx("ff2a2a")
         dark = hx("5a0000")
         w, h = 5.0 * S, 9.0 * S
         cr.save()
         clip_card(cr)
         for i, lx in enumerate(RAIN_X):
-            p = prog(el, 1500, i * 90)
+            p = prog(el, 1400 + (i % 4) * 180, i * 90, infinite=True)
             op = kf(p, [(0, 0.0), (0.12, 1.0), (1, 0.15)], EASE_IN)
-            if op <= 0.01 or p >= 1.0:
+            if op <= 0.01:
                 continue
             top = kf(p, [(0, -12.0 * S), (1, 1.12 * card_h)], EASE_IN)
             x = lx / 100.0 * card_w
@@ -1414,11 +1525,11 @@ def main():
         _bx, _by, bw, bh = _bar_rect()
         along = bw if acc_top else bh                  # bar length
         if mode == "pulse":
-            # CSS amb_pulse: box-shadow 0 0 5px -> 18px (1.9s) in the THEME GLOW colour,
+            # CSS amb_pulse: box-shadow 0 0 6px -> 16px (2.6s) in the THEME GLOW colour,
             # painted OUTSIDE the bar (never over it); the card clips it, so it shows as
             # a soft glow spilling onto the card beside the bar.
-            t = 0.5 - 0.5 * math.cos(el / 1900.0 * 2 * math.pi)   # 5px at 0%, 18px at 50%
-            blur = (5.0 + 13.0 * t) * rscale
+            t = 0.5 - 0.5 * math.cos(el / 2600.0 * 2 * math.pi)   # 6px at 0%, 16px at 50%
+            blur = (6.0 + 10.0 * t) * rscale
             g0, g1, g2 = glow_col
             peak = glow_a * 0.5                        # a blurred shadow is ~50% at the edge
             cr.save()
@@ -1518,16 +1629,6 @@ def main():
         elif "glowline" in fxset:
             fx_glowline(el, cr)
 
-    mirror = {"m": None}
-
-    def on_draw(_widget, cr):
-        cr.set_operator(cairo.OPERATOR_SOURCE)        # clear to transparent
-        cr.set_source_rgba(0, 0, 0, 0)
-        cr.paint()
-        if mirror["m"] is not None:                   # the overlay we displaced, beneath the card
-            mirror["m"].paint(cr)
-        render_at(cr, (time.monotonic() - anim["start"]) * 1000.0, pos_x, pos_y)
-        return False
 
     GROUP_M = max(110.0, 90.0 * S)                    # room for outer glows
 
@@ -1590,8 +1691,32 @@ def main():
         cr.set_operator(cairo.OPERATOR_OVER)
         cr.restore()
 
-    # Test harness: render frames at the given times through the SAME render_at the
-    # live window uses, write them as PNGs and exit without ever showing a window.
+    return types.SimpleNamespace(
+        card_w=card_w, card_h=card_h, margin=margin, ui_k=ui_k, S=S, group_m=GROUP_M,
+        render_at=render_at, tm=tm, exit_ms=exit_ms, dur_ms=float(a.dur_ms))
+
+
+def read_spec(path):
+    """One card of a live stack, as written by the backend (<id>.json)."""
+    with open(path, "r", encoding="utf-8") as fh:
+        d = json.load(fh)
+    return types.SimpleNamespace(
+        id=str(d.get("id", "")), png=str(d["png"]), anchor=str(d.get("anchor", "")),
+        w=int(d.get("w", 0)), h=int(d.get("h", 0)), dur_ms=int(d.get("dur_ms", 5000)),
+        anim=str(d.get("anim", "slide")), auto_scale=int(bool(d.get("auto_scale", 0))),
+        margin=int(d.get("margin", 28)),
+        offset_x=int(d.get("offset_x", 0)), offset_y=int(d.get("offset_y", 0)),
+        stack_dir=str(d.get("stack_dir", "auto")))
+
+
+def main():
+    args = parse_args()
+    log("start png=%s stack=%s anchor=%s wh=%dx%d dur=%d"
+        % (args.png, args.stack, args.anchor, args.w, args.h, args.dur_ms))
+    Gtk.init(None)
+    log("gtk init ok")
+
+    # Test harness: mirror one window's used region to a PNG and exit.
     if args.mirror_test:
         m = OverlayMirror(0, int(args.mirror_test, 16))
         t0 = time.monotonic()
@@ -1599,27 +1724,217 @@ def main():
         t1 = time.monotonic()
         m.refresh(False)
         t2 = time.monotonic()
-        log("mirror-test xid=%s geom=%s alpha=%.2f bbox=%s full=%.1fms region=%.1fms"
-            % (hex(m.xid), m.geom, m.alpha, m.bbox, (t1 - t0) * 1000, (t2 - t1) * 1000))
-        print("mirror-test xid=%s geom=%s alpha=%.2f bbox=%s full=%.1fms region=%.1fms"
-              % (hex(m.xid), m.geom, m.alpha, m.bbox, (t1 - t0) * 1000, (t2 - t1) * 1000))
+        line = ("mirror-test xid=%s geom=%s alpha=%.2f bbox=%s full=%.1fms region=%.1fms"
+                % (hex(m.xid), m.geom, m.alpha, m.bbox, (t1 - t0) * 1000, (t2 - t1) * 1000))
+        log(line)
+        print(line)
         if m.surface is not None and args.dump_dir:
             os.makedirs(args.dump_dir, exist_ok=True)
             m.surface.write_to_png(os.path.join(args.dump_dir, "mirror.png"))
         return
 
+    # Real output size. w/h/margin arrive sized for the Deck's 1280x800; on a dock or
+    # a TV (--auto-scale) each card scales by the actual resolution.
+    try:
+        _scr = Gdk.Screen.get_default()
+        _dsw, _dsh = _scr.get_width(), _scr.get_height()
+    except Exception:  # noqa: BLE001  pylint: disable=broad-except
+        _dsw, _dsh = 1280, 800
+    screen_w = args.screen_w or _dsw or 1280
+    screen_h = args.screen_h or _dsh or 800
+
+    def args_spec():
+        return types.SimpleNamespace(
+            id="", png=args.png, anchor=args.anchor, w=args.w, h=args.h, dur_ms=args.dur_ms,
+            anim=args.anim, auto_scale=args.auto_scale, margin=args.margin,
+            offset_x=args.offset_x, offset_y=args.offset_y)
+
+    # Test harness: render frames at the given times through the SAME render_at the
+    # live window uses, write them as PNGs and exit without ever showing a window.
     if args.dump_dir:
-        margin_px = int(GROUP_M)
+        c = load_card(args_spec(), screen_w, screen_h)
+        margin_px = int(c.group_m)
         times = [float(t) for t in (args.dump_times or "300,800,1500").split(",") if t.strip()]
         os.makedirs(args.dump_dir, exist_ok=True)
         for t in times:
             surf = cairo.ImageSurface(cairo.FORMAT_ARGB32,
-                                      int(card_w + 2 * margin_px), int(card_h + 2 * margin_px))
-            dc = cairo.Context(surf)
-            render_at(dc, t, margin_px, margin_px)
+                                      int(c.card_w + 2 * margin_px), int(c.card_h + 2 * margin_px))
+            c.render_at(cairo.Context(surf), t, margin_px, margin_px)
             surf.write_to_png(os.path.join(args.dump_dir, "f_%05d.png" % int(t)))
         log("dumped %d frames to %s" % (len(times), args.dump_dir))
         return
+
+    # --- the cards on screen ---------------------------------------------------------
+    # One card (the default: this process lives for one toast), or a live stack
+    # (--stack DIR): the backend drops more cards into DIR while we run and they are
+    # shown one below the other (one above the other for bottom positions). gamescope
+    # composites a single external-overlay window, so every card shares this one.
+    state = {"anchor": args.anchor, "dir": "auto", "done": False, "idle_since": None}
+    cards = []                                    # in arrival order
+
+    def add_card(spec):
+        c = load_card(spec, screen_w, screen_h)
+        if not cards:                             # the first card sets up the stack
+            if spec.anchor:
+                state["anchor"] = spec.anchor
+            state["dir"] = getattr(spec, "stack_dir", "auto")
+        cards.append({"id": spec.id, "c": c, "start": time.monotonic(), "y": None, "gone": False,
+                      # the user's nudge from the anchor, scaled like the card
+                      "ox": getattr(spec, "offset_x", 0) * c.ui_k,
+                      "oy": getattr(spec, "offset_y", 0) * c.ui_k})
+        log("card %s %dx%d dur=%d (on screen: %d)" % (spec.id or "-", c.card_w, c.card_h, spec.dur_ms, len(cards)))
+
+    def card_el(e, now=None):
+        return ((now if now is not None else time.monotonic()) - e["start"]) * 1000.0
+
+    def take_specs():
+        """Load every card the backend dropped since the last look, and apply dismiss
+        requests. A spec file is removed once read: that is the backend's receipt."""
+        if not args.stack:
+            return
+        try:
+            names = sorted(os.listdir(args.stack))
+        except OSError:
+            return
+        for name in names:
+            path = os.path.join(args.stack, name)
+            if name.endswith(".json"):
+                spec = None
+                try:
+                    spec = read_spec(path)
+                    add_card(spec)
+                except Exception:  # noqa: BLE001  pylint: disable=broad-except
+                    log("stack: bad card %s\n%s" % (name, traceback.format_exc()))
+                for p in (path, spec.png if spec is not None else ""):
+                    try:
+                        if p:
+                            os.remove(p)
+                    except OSError:
+                        pass
+            elif name.endswith(".dismiss"):
+                cid = name[:-len(".dismiss")]
+                now = time.monotonic()
+                for e in cards:
+                    if e["id"] == cid and not e["gone"]:
+                        el = card_el(e, now)
+                        e["c"].tm["hold_end"] = min(e["c"].tm["hold_end"], el)
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+
+    try:
+        if args.png:
+            add_card(args_spec())
+        take_specs()
+    except Exception:  # noqa: BLE001  pylint: disable=broad-except
+        log("cannot load card\n" + traceback.format_exc())
+        sys.exit(2)
+    if not cards:
+        log("nothing to show")
+        sys.exit(2)
+
+    def gap_px():
+        return 12.0 * (cards[0]["c"].ui_k if cards else 1.0)
+
+    def stack_dir():
+        d = state["dir"]
+        if d in ("down", "up"):
+            return d
+        anchor = state["anchor"]
+        if anchor == "center":
+            return "center"
+        return "up" if anchor.startswith("bottom") else "down"
+
+    def targets():
+        """Top-left of every card still on screen, in arrival order. The first card
+        sits at the chosen position plus the user's offset; each next one goes below
+        the previous (down) or above it (up); with the centre position and the
+        automatic direction the stack stays centred. A stack that would leave the
+        screen is moved back in as a whole, so cards never overlap."""
+        live = [e for e in cards if not e["gone"]]
+        if not live:
+            return []
+        anchor = state["anchor"]
+        gap = gap_px()
+        d = stack_dir()
+        first = live[0]
+        c0 = first["c"]
+        _x0, y0 = anchor_xy(anchor, c0.margin, screen_w, screen_h, c0.card_w, c0.card_h)
+        if d == "center":
+            total = sum(e["c"].card_h for e in live) + gap * (len(live) - 1)
+            y0 = (screen_h - total) / 2.0
+        ys = [max(0.0, min(screen_h - c0.card_h, y0 + first["oy"]))]
+        for prev, e in zip(live, live[1:]):
+            if d == "up":
+                ys.append(ys[-1] - gap - e["c"].card_h)
+            else:
+                ys.append(ys[-1] + prev["c"].card_h + gap)
+        top = min(ys)
+        bottom = max(y + e["c"].card_h for y, e in zip(ys, live))
+        shift = 0.0
+        if bottom > screen_h:
+            shift = screen_h - bottom
+        if top + shift < 0:
+            shift = -top
+        out = []
+        for e, y in zip(live, ys):
+            c = e["c"]
+            x, _y = anchor_xy(anchor, c.margin, screen_w, screen_h, c.card_w, c.card_h)
+            x = max(0.0, min(screen_w - c.card_w, x + e["ox"]))
+            out.append((e, x, y + shift))
+        return out
+
+    def settle(now, dt):
+        """Retire finished cards and glide the others to their places."""
+        for e in cards:
+            if not e["gone"]:
+                c = e["c"]
+                if card_el(e, now) >= c.tm["hold_end"] + c.exit_ms:
+                    e["gone"] = True
+        cards[:] = [e for e in cards if not e["gone"]]
+        k = 1.0 - math.exp(-dt / 0.085)              # ~85 ms time constant
+        for e, x, y in targets():
+            e["x"] = x
+            if e["y"] is None:
+                e["y"] = float(y)                     # a new card enters in place
+            else:
+                e["y"] += (y - e["y"]) * k
+                if abs(y - e["y"]) < 0.5:
+                    e["y"] = float(y)
+
+    settle(time.monotonic(), 1.0)
+
+    win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
+    win.set_decorated(False)
+    win.set_resizable(False)
+    win.set_accept_focus(False)
+    win.set_skip_taskbar_hint(True)
+    win.set_skip_pager_hint(True)
+    win.set_app_paintable(True)
+    win.set_keep_above(True)
+
+    screen = win.get_screen()
+    visual = screen.get_rgba_visual()
+    log("rgba_visual=%s" % (visual is not None))
+    if visual is not None:
+        win.set_visual(visual)
+    win.set_default_size(screen_w, screen_h)
+    log("screen=%dx%d anchor=%s" % (screen_w, screen_h, state["anchor"]))
+
+    mirror = {"m": None}
+
+    def on_draw(_widget, cr):
+        cr.set_operator(cairo.OPERATOR_SOURCE)        # clear to transparent
+        cr.set_source_rgba(0, 0, 0, 0)
+        cr.paint()
+        if mirror["m"] is not None:                   # the overlay we displaced, beneath the cards
+            mirror["m"].paint(cr)
+        now = time.monotonic()
+        for e in cards:
+            if e["y"] is not None:
+                e["c"].render_at(cr, card_el(e, now), e["x"], e["y"])
+        return False
 
     win.connect("draw", on_draw)
     win.connect("destroy", Gtk.main_quit)
@@ -1640,15 +1955,56 @@ def main():
     except Exception:  # noqa: BLE001  pylint: disable=broad-except
         pass
 
-    # Only the card's region changes between frames (card + outer glow + the room the
+    # Only the cards' region changes between frames (cards + outer glow + the room the
     # entrance/exit slides through), so invalidate just that instead of the whole
-    # full-screen window: far fewer pixels to clear and repaint ~30x a second.
-    pad_px = int(GROUP_M + 80 * S)
-    dirty = (max(0, int(pos_x - pad_px)), max(0, int(pos_y - pad_px)),
-             int(card_w + 2 * pad_px), int(card_h + 2 * pad_px))
+    # full-screen window: far fewer pixels to clear and repaint ~30x a second. The
+    # previous frame's region is included, so a card that moved or left is cleared.
+    region = {"last": None, "t": time.monotonic()}
+
+    def cards_box():
+        box = None
+        for e in cards:
+            if e["y"] is None:
+                continue
+            c = e["c"]
+            pad = c.group_m + 80 * c.S
+            r = (e["x"] - pad, e["y"] - pad, e["x"] + c.card_w + pad, e["y"] + c.card_h + pad)
+            box = r if box is None else (min(box[0], r[0]), min(box[1], r[1]),
+                                         max(box[2], r[2]), max(box[3], r[3]))
+        return box
+
 
     def redraw():
-        win.queue_draw_area(*dirty)
+        if state["done"]:
+            return False
+        now = time.monotonic()
+        take_specs()
+        settle(now, max(0.001, now - region["t"]))
+        region["t"] = now
+        box = cards_box()
+        last = region["last"]
+        if last is not None:
+            box = last if box is None else (min(box[0], last[0]), min(box[1], last[1]),
+                                            max(box[2], last[2]), max(box[3], last[3]))
+        region["last"] = cards_box()
+        if box is not None:
+            x0, y0 = max(0, int(box[0])), max(0, int(box[1]))
+            win.queue_draw_area(x0, y0, int(box[2]) - x0 + 1, int(box[3]) - y0 + 1)
+        if not cards:
+            # One-card helper: done. Live stack: linger briefly for a next card (the
+            # backend relaunches us anyway if a card arrives just as we leave).
+            if not args.stack:
+                finish()
+                return False
+            if state["idle_since"] is None:
+                state["idle_since"] = now
+            elif now - state["idle_since"] > 1.2:
+                take_specs()
+                if not cards:
+                    finish()
+                    return False
+        else:
+            state["idle_since"] = None
         return True
 
     # gamescope shows a single external overlay: while ours is up, mirror the one it
@@ -1657,7 +2013,7 @@ def main():
 
     def refresh_mirror():
         m = mirror["m"]
-        if m is None or tm["done"]:
+        if m is None or state["done"]:
             return False
         ticks["n"] += 1
         area = m.refresh(ticks["n"] % 8 == 0)         # re-find its region about once a second
@@ -1680,18 +2036,18 @@ def main():
             mirror["m"] = None
 
     def finish():
-        if not tm["done"]:
-            tm["done"] = True
+        if not state["done"]:
+            state["done"] = True
             win.destroy()
         return False
 
     def dismiss_now():
         # SIGUSR1 from the backend: more toasts are queued -> start the exit animation
         # right away instead of sitting out the full duration.
-        el = (time.monotonic() - anim["start"]) * 1000.0
-        if el < tm["hold_end"]:
-            tm["hold_end"] = el
-            GLib.timeout_add(int(exit_ms) + 80, finish)
+        now = time.monotonic()
+        for e in cards:
+            el = card_el(e, now)
+            e["c"].tm["hold_end"] = min(e["c"].tm["hold_end"], el)
         return True
 
     try:
@@ -1700,7 +2056,10 @@ def main():
         pass
 
     GLib.timeout_add(33, redraw)                 # ~30fps: keep presenting frames
-    GLib.timeout_add(max(300, args.dur_ms), finish)
+    # Safety net: never outlive the longest card by much (a one-card helper ends with it).
+    longest = max(e["c"].dur_ms for e in cards)
+    if not args.stack:
+        GLib.timeout_add(int(max(300, longest)) + 1500, finish)
     log("entering main loop")
     Gtk.main()
     log("main loop exited")
