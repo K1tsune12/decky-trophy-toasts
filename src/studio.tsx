@@ -35,7 +35,7 @@ const PREVIEW_W = 560;
 
 // Steam's native Tabs (1) slide the content on switch (a transform) AND cross-fade
 // it — with a focused row below, the slide + focus motion look torn, so we kill the
-// transform and keep the clean fade (same fix as Deck Animations); and (2) pad the
+// transform and keep the clean fade (same fix as Decky Animations); and (2) pad the
 // content area very generously (58px top / 40px bottom), which wastes vertical
 // space, so we tighten it.
 const TABS_FIX_CSS = [
