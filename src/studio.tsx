@@ -131,7 +131,7 @@ export function TrophyStudio() {
   // changing sound/volume/duration/threshold never recomputes it (which would
   // reload the iframe and make the card flash/disappear). nonce forces a replay.
   const look = tierLook(s, rareTier);
-  const previewKey = JSON.stringify([look, s.width, s.position, s.layout, s.showDescription, rareTier, nonce]);
+  const previewKey = JSON.stringify([look, s.width, s.minHeight, s.position, s.layout, s.showDescription, rareTier, nonce]);
   const html = useMemo(
     // The nonce marker makes the srcDoc change on Replay/tier/preset changes so the
     // iframe reloads and the entrance animation plays again; it stays out of the key
@@ -313,7 +313,11 @@ export function TrophyStudio() {
           onChange={(v) => { update({ layout: v }); bump(); }} />
         <PanelSectionRow>
           <SliderField label={t('behavior.width')} disabled={!s.enabled}
-            value={s.width} min={300} max={820} step={20} showValue onChange={(v) => { update({ width: v }); bump(); }} />
+            value={s.width} min={300} max={1000} step={20} showValue onChange={(v) => { update({ width: v }); bump(); }} />
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <SliderField label={t('behavior.height')} description={t('behavior.heightDesc')} disabled={!s.enabled}
+            value={s.minHeight} min={0} max={240} step={10} showValue onChange={(v) => { update({ minHeight: v }); bump(); }} />
         </PanelSectionRow>
         <PanelSectionRow>
           <SliderField label={t('behavior.size')} description={t('behavior.sizeDesc')} disabled={!s.enabled}

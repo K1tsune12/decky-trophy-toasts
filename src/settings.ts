@@ -37,6 +37,8 @@ export interface AchSettings {
   durationRareMs: number;
   /** Toast width in logical px (height adapts to content). */
   width: number;
+  /** Minimum card height in logical px (0 = fits the text). */
+  minHeight: number;
   /** Over-game size, percent (100 = default). Scales the whole toast on screen. */
   overlayScale: number;
   /** Also scale by the real output resolution, so a dock / TV keeps the same
@@ -124,6 +126,7 @@ export const DEFAULT_SETTINGS: AchSettings = {
   durationCommonMs: 10000,
   durationRareMs: 11000,
   width: 500,
+  minHeight: 0,
   overlayScale: 100,
   autoDisplayScale: true,
   queueSeconds: 4,

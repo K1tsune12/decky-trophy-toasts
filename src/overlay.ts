@@ -15,7 +15,7 @@ import { call } from '@decky/api';
 import { ensureFont, iconDataUri } from './offline';
 import { getSettings } from './settings';
 import { defaultAmbient, defaultFx, getFont, getTheme, resolveAccent, resolveFontStack, resolveFxColor } from './themes';
-import { ToastData, ToastOptions, iconFitRange, renderCaptureParts } from './toastWindow';
+import { ToastData, ToastOptions, iconFitFloor, iconFitMax, iconFitRange, renderCaptureParts } from './toastWindow';
 
 // Rasterization oversampling (crisp when enlarged): 2x on the Deck's own screen, 3x
 // when the output is big (dock / TV) and the card gets scaled up by the helper.
@@ -298,13 +298,15 @@ async function renderCardInner(data: ToastData, opts: ToastOptions): Promise<Car
  *  block, like the toast window's own script does; set inline so it is part of the
  *  serialized card. A couple of passes: a bigger icon narrows the text. */
 function fitIcon(host: HTMLElement, data: ToastData, opts: ToastOptions): void {
-  if (!opts.showDescription || !data.description || opts.layout === 'centered') return;
+  const floor = iconFitFloor(opts.layout, opts.minHeight);
+  if ((!(opts.showDescription && data.description) && !floor) || opts.layout === 'centered') return;
   const txt = host.querySelector('.txt') as HTMLElement | null;
   if (!txt) return;
-  const [min, max] = iconFitRange(opts.layout);
+  const [min, base] = iconFitRange(opts.layout);
+  const max = Math.max(base, iconFitMax(min, floor));
   let last = 0;
   for (let i = 0; i < 4; i++) {
-    const h = Math.round(Math.max(min, Math.min(max, txt.offsetHeight)));
+    const h = Math.round(Math.max(min, Math.min(max, Math.max(txt.offsetHeight, floor))));
     if (Math.abs(h - last) < 2) break;
     last = h;
     host.querySelectorAll('.ic').forEach((el) => {

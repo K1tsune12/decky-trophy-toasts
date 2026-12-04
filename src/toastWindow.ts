@@ -51,6 +51,8 @@ export interface ToastStyle {
   glass?: boolean;
   /** Show the achievement description under the name. */
   showDescription?: boolean;
+  /** Minimum card height in px (0 = fits the text). */
+  minHeight?: number;
   /** Localized eyebrow + badge text. */
   eyebrow: string;
   badge: string;
@@ -257,7 +259,10 @@ function buildParts(data: ToastData, opts: ToastOptions, opaque = false, isStati
   const descHtml = opts.showDescription && data.description ? `<div class="desc">${esc(data.description)}</div>` : '';
   // With a description the card is taller: the icon grows with the text block (same
   // share of the card as without it) instead of sitting small in the top corner.
-  const grow = !!descHtml && lay.dir === 'row';
+  // A minimum height (the Height setting) makes the card taller: the text stays
+  // centered and the icon grows with the card, like with a description.
+  const minH = Math.max(0, Math.round(Number(opts.minHeight) || 0));
+  const grow = (!!descHtml || minH > 0) && lay.dir === 'row';
 
   // Icon wrapper; stamp + shockwave are entrance one-shots on it.
   const iconFxCss =
@@ -375,7 +380,7 @@ function buildParts(data: ToastData, opts: ToastOptions, opaque = false, isStati
   const style = `
   .wrap{display:flex;align-items:center;justify-content:center;min-height:100%;padding:14px;box-sizing:border-box;font-family:${fontStack};}
   .cardwrap{position:relative;width:100%;}
-  .card{position:relative;display:flex;flex-direction:${lay.dir};align-items:center;gap:${lay.gap}px;
+  .card{position:relative;display:flex;flex-direction:${lay.dir};align-items:center;${lay.dir === 'column' ? 'justify-content:center;' : ''}gap:${lay.gap}px;${minH ? `min-height:${minH}px;` : ''}
     padding:${lay.pad};width:100%;box-sizing:border-box;overflow:hidden;border-radius:${theme.radius}px;
     background:${cardBg};
     ${glassBlur}
@@ -391,10 +396,11 @@ function buildParts(data: ToastData, opts: ToastOptions, opaque = false, isStati
   .ic.ph{display:flex;align-items:center;justify-content:center;font-size:${Math.round(lay.iconSize * 0.58)}px;background:radial-gradient(circle at 35% 30%,rgba(255,255,255,0.14),rgba(255,255,255,0.03));}
   ${grow ? `.ic{width:var(--ics,${lay.iconSize}px)!important;height:var(--ics,${lay.iconSize}px)!important;}.ic.ph{font-size:calc(var(--ics,${lay.iconSize}px) * .58)!important;}` : ''}
   .txt{display:flex;flex-direction:column;gap:2px;min-width:0;text-align:${lay.textAlign};${lay.dir === 'column' ? 'align-items:center;' : ''}}
-  .eb{font-size:${lay.eyebrowPx}px;font-weight:700;letter-spacing:2px;text-transform:uppercase;${eyebrowStyle}}
-  .badge{display:inline-block;margin-left:8px;padding:1px 7px;font-size:10px;font-weight:800;letter-spacing:1px;border-radius:2px;color:#15100a;background:linear-gradient(90deg,${accA},${accB});vertical-align:middle;}
+  .eb{display:flex;align-items:center;${lay.dir === 'column' ? 'justify-content:center;' : ''}min-width:0;font-size:${lay.eyebrowPx}px;font-weight:700;letter-spacing:2px;text-transform:uppercase;${eyebrowStyle}}
+  .ebt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;}
+  .badge{display:inline-block;flex:0 0 auto;margin-left:8px;padding:1px 7px;font-size:10px;font-weight:800;letter-spacing:1px;border-radius:2px;color:#15100a;background:linear-gradient(90deg,${accA},${accB});vertical-align:middle;}
   .nm{font-size:${lay.namePx}px;font-weight:800;color:${theme.nameColor};line-height:1.2;word-break:break-word;text-shadow:0 1px 2px rgba(0,0,0,0.8),0 0 6px rgba(0,0,0,0.5);}
-  .desc{font-size:${lay.rarityPx}px;font-weight:500;color:${theme.nameColor};opacity:.82;line-height:1.25;margin-top:1px;word-break:break-word;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;}
+  .desc{font-size:${lay.rarityPx}px;font-weight:500;color:${theme.nameColor};opacity:.82;line-height:1.25;margin-top:1px;word-break:break-word;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden;}
   .rar{font-size:${lay.rarityPx}px;font-weight:600;color:${theme.rarityColor};margin-top:1px;}
   .rar b{color:${theme.pctColor};}
   @keyframes kf_out{to{opacity:0;transform:translateY(-22px) scale(.98);}}
@@ -410,14 +416,14 @@ function buildParts(data: ToastData, opts: ToastOptions, opaque = false, isStati
       ${fxEls}
       <div class="icwrap">${iconHtml}</div>
       <div class="txt">
-        <div class="eb">${esc(opts.eyebrow)}${badgeHtml}</div>
+        <div class="eb"><span class="ebt">${esc(opts.eyebrow)}</span>${badgeHtml}</div>
         <div class="nm">${esc(data.name)}</div>
         ${descHtml}
         ${rarityHtml}
       </div>
     </div>
     ${glowlineEl}
-  </div></div>${grow ? iconFitScript(lay.iconSize, Math.round(lay.iconSize * 1.9)) : ''}`;
+  </div></div>${grow ? iconFitScript(lay.iconSize, iconFitMax(lay.iconSize, iconFitFloor(opts.layout, minH)), iconFitFloor(opts.layout, minH)) : ''}`;
   return { fontImp, style, body };
 }
 
@@ -425,8 +431,23 @@ function buildParts(data: ToastData, opts: ToastOptions, opaque = false, isStati
  *  text block (clamped), so it fills the same share of the card as without one.
  *  Runs inside a real document (toast window, preview); the over-game render sizes
  *  the icon itself (fitIcon in overlay.ts), since it never runs scripts. */
-function iconFitScript(min: number, max: number): string {
-  return `<script>(function(){var t=document.querySelector('.txt');if(!t)return;var last=0;function fit(){var h=Math.round(Math.max(${min},Math.min(${max},t.offsetHeight)));if(Math.abs(h-last)<2)return;last=h;document.documentElement.style.setProperty('--ics',h+'px');}fit();try{new ResizeObserver(fit).observe(t);}catch(e){}if(document.fonts&&document.fonts.ready)document.fonts.ready.then(fit);})();</script>`;
+function iconFitScript(min: number, max: number, floor = 0): string {
+  return `<script>(function(){var t=document.querySelector('.txt');if(!t)return;var last=0;function fit(){var h=Math.round(Math.max(${min},Math.min(${max},Math.max(t.offsetHeight,${floor}))));if(Math.abs(h-last)<2)return;last=h;document.documentElement.style.setProperty('--ics',h+'px');}fit();try{new ResizeObserver(fit).observe(t);}catch(e){}if(document.fonts&&document.fonts.ready)document.fonts.ready.then(fit);})();</script>`;
+}
+
+/** Largest icon: 1.9x the layout's size, or up to 3x to fill a taller card. */
+export function iconFitMax(iconSize: number, floor: number): number {
+  return Math.max(Math.round(iconSize * 1.9), Math.min(Math.round(floor), iconSize * 3));
+}
+
+/** With a minimum card height, the icon fills the card's inner height (the card
+ *  minus its top and bottom padding); 0 without one. */
+export function iconFitFloor(layoutId: string, minHeight?: number): number {
+  const lay = LAYOUTS[layoutId] || LAYOUTS.standard;
+  const h = Math.max(0, Math.round(Number(minHeight) || 0));
+  if (!h || lay.dir !== 'row') return 0;
+  const p = lay.pad.split(' ').map((v) => parseFloat(v) || 0);
+  return Math.max(0, h - (p[0] || 0) - (p[2] ?? p[0] ?? 0));
 }
 
 /** The icon size range used with a description (layout's own size .. 1.9x). */
