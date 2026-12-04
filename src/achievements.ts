@@ -352,6 +352,7 @@ export class AchievementWatcher {
     if (!rare && !s.showForCommon) { this.soundFallback(); return; }
 
     const data = this.toData(ach.name, ach.icon, pct, ach.desc, rare);
+    await this.sound.loadLength(resolveLook(s, rare, appid).sound);   // usually cached already
     const opts = this.opts(rare, s, appid);
     // Queue for the over-game overlay (composites above the running game); multiple
     // unlocks play one at a time, in order. If the overlay can't show it, fall back to
@@ -412,6 +413,12 @@ export class AchievementWatcher {
     // The resolved look carries the sound too, so a per-game preset can use its own.
     const look = resolveLook(s, rare, appid);
     const o = buildOpts(s, rare, look);
+    // The toast stays at least as long as its sound plays (alone or in a queue).
+    const soundMs = this.sound.lengthMs(look.sound);
+    if (soundMs > 0) {
+      o.soundMs = soundMs;
+      o.durationMs = Math.max(o.durationMs, soundMs);
+    }
     o.onShow = () => {
       void this.sound.playValue(look.sound).then((ok) => { if (ok) this.soundDone(); else this.soundFallback(); });
     };
@@ -456,8 +463,11 @@ export class AchievementWatcher {
     const name = rare ? t('toast.sampleRare') : t('toast.sampleCommon');
     const data = this.toData(name, undefined, pct, rare ? t('toast.sampleDescRare') : t('toast.sampleDescCommon'));
     // Use the running game's profile (if any) so per-game looks/sounds can be tested.
-    const opts = this.opts(rare, s, this.activeAppId() || undefined);
-    enqueueOverlay(data, opts, () => { void ensureFont(opts.font).then(() => this.toast.show(data, opts)); });
+    const appid = this.activeAppId() || undefined;
+    void this.sound.loadLength(resolveLook(s, rare, appid).sound).then(() => {
+      const opts = this.opts(rare, s, appid);
+      enqueueOverlay(data, opts, () => { void ensureFont(opts.font).then(() => this.toast.show(data, opts)); });
+    });
   }
 
   /** Preview a specific theme/effect/ambient (doesn't touch saved settings). */

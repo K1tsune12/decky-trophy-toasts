@@ -71,6 +71,8 @@ export interface ToastOptions extends ToastStyle {
   stackDir?: 'auto' | 'down' | 'up';
   /** Fired when this toast actually becomes visible (for syncing sound to display). */
   onShow?: () => void;
+  /** Length of the toast's sound, ms: it never leaves before that, even in a queue. */
+  soundMs?: number;
 }
 
 interface Live {

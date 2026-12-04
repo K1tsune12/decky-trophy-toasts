@@ -370,8 +370,9 @@ async function pushOverlay(card: Card, opts: ToastOptions): Promise<boolean> {
 interface QueueItem { data: ToastData; opts: ToastOptions; onFail?: () => void; }
 const queue: QueueItem[] = [];
 let processing = false;
-// The toast on screen right now: when it came up and when it should leave.
-let current: { shownAt: number; endAt: number } | null = null;
+// The toast on screen right now: when it came up, when it should leave, and the
+// earliest it may leave (its sound has finished).
+let current: { shownAt: number; endAt: number; minEnd: number } | null = null;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const dlog = (msg: string) => { if (getSettings().debug) console.log(`[trophy-toasts] ${msg}`); };
 const EXIT_MS = 340;           // the helper's exit animation (CSS kf_out)
@@ -380,12 +381,13 @@ const EXIT_MS = 340;           // the helper's exit animation (CSS kf_out)
 const HELPER_STARTUP_MS = 400;
 
 /** With more unlocks waiting, cut the on-screen toast down to the user's
- *  "seconds per toast in a queue" (never below what it has already shown). */
+ *  "seconds per toast in a queue" (never below what it has already shown, and never
+ *  before its sound has finished). */
 function shortenForQueue(): void {
   const c = current;
   const secs = getSettings().queueSeconds;
   if (!c || !queue.length || !(secs > 0)) return;
-  const end = Math.max(c.shownAt + secs * 1000, Date.now() + 150);
+  const end = Math.max(c.shownAt + secs * 1000, Date.now() + 150, c.minEnd);
   if (end < c.endAt) c.endAt = end;
 }
 
@@ -404,7 +406,7 @@ async function processQueue(): Promise<void> {
           if (onShow) setTimeout(() => { try { onShow(); } catch { /* ignore */ } }, HELPER_STARTUP_MS);
           const shownAt = Date.now() + HELPER_STARTUP_MS;
           const natural = shownAt + Math.max(2000, item.opts.durationMs);
-          current = { shownAt, endAt: natural };
+          current = { shownAt, endAt: natural, minEnd: shownAt + (item.opts.soundMs || 0) };
           shortenForQueue();
           let checked = false;
           while (current && Date.now() < current.endAt) {
@@ -458,7 +460,7 @@ const STACK_EDGE = 8;                       // a stack keeps this far from the s
 // card gets its own entrance and its own sound (all at once, the sounds pile up).
 const STACK_STAGGER_MS = 1200;
 interface StackItem extends QueueItem { card?: Card | null; waitLogged?: boolean; }
-interface OnScreen { id: string; h: number; shownAt: number; endAt: number; natural: number; leaving: number; }
+interface OnScreen { id: string; h: number; shownAt: number; endAt: number; natural: number; minEnd: number; leaving: number; }
 const stackQueue: StackItem[] = [];
 const onScreen: OnScreen[] = [];
 let stacking = false;
@@ -497,17 +499,22 @@ function stackRoom(opts: ToastOptions, firstH: number): number {
   return dir === 'down' ? STACK_SCREEN_H - STACK_EDGE - y : y + firstH - STACK_EDGE;
 }
 
-/** Cards waiting for room: shorten the ones on screen (never below what each has
- *  already shown), oldest first. */
-function shortenStack(): void {
-  const secs = getSettings().queueSeconds;
-  if (!stackQueue.length || !(secs > 0)) return;
+/** Cut the cards on screen down to the user's "seconds per toast in a queue" (never
+ *  below what each has already shown, and never before its sound has finished). */
+function shortenOnScreen(secs: number): void {
   const now = Date.now();
   for (const c of onScreen) {
     if (c.leaving) continue;
-    const end = Math.max(c.shownAt + secs * 1000, now + 150);
+    const end = Math.max(c.shownAt + secs * 1000, now + 150, c.minEnd);
     if (end < c.endAt) c.endAt = end;
   }
+}
+
+/** Cards waiting for room: shorten the ones on screen, oldest first. */
+function shortenStack(): void {
+  const secs = getSettings().queueSeconds;
+  if (!stackQueue.length || !(secs > 0)) return;
+  shortenOnScreen(secs);
 }
 
 async function runStack(): Promise<void> {
@@ -592,7 +599,7 @@ async function showStacked(item: StackItem, card: Card, size: { w: number; h: nu
   const onShow = opts.onShow;
   if (onShow) setTimeout(() => { try { onShow(); } catch { /* ignore */ } }, delay);
   const shownAt = Date.now() + delay;
-  onScreen.push({ id, h: size.h, shownAt, endAt: shownAt + dur, natural: shownAt + dur, leaving: 0 });
+  onScreen.push({ id, h: size.h, shownAt, endAt: shownAt + dur, natural: shownAt + dur, minEnd: shownAt + (opts.soundMs || 0), leaving: 0 });
   groupSize++;
   dlog(`stack: shown ${id} for ${dur} ms (group ${groupSize}, ${onScreen.length} on screen)`);
   overlayHealthy = true;
@@ -615,17 +622,14 @@ async function showStacked(item: StackItem, card: Card, size: { w: number; h: nu
  *  `onFail` runs for an item the overlay couldn't show (e.g. helper unavailable). */
 export function enqueueOverlay(data: ToastData, opts: ToastOptions, onFail?: () => void): void {
   // Part of a burst (another toast is up or waiting): it lasts the user's "seconds per
-  // toast" too, the last one included, and the ones on screen are cut down to it.
+  // toast" too, the last one included, and the ones on screen are cut down to it. A
+  // toast never leaves before its own sound has finished, cut or not.
   const secs = getSettings().queueSeconds;
   const burst = !!current || queue.length > 0 || stackQueue.length > 0 || onScreen.length > 0;
   if (burst && secs > 0) {
-    opts = { ...opts, durationMs: Math.min(opts.durationMs, Math.max(2000, secs * 1000)) };
-    const now = Date.now();
-    for (const c of onScreen) {
-      if (c.leaving) continue;
-      const end = Math.max(c.shownAt + secs * 1000, now + 150);
-      if (end < c.endAt) c.endAt = end;
-    }
+    const cut = Math.min(opts.durationMs, Math.max(2000, secs * 1000));
+    opts = { ...opts, durationMs: Math.max(cut, opts.soundMs || 0) };
+    shortenOnScreen(secs);
   }
   if ((getSettings().multiMode === 'stack' || stacking) && !processing) {
     stackQueue.push({ data, opts, onFail });

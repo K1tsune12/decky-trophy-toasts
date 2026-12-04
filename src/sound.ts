@@ -18,6 +18,7 @@ export class SoundPlayer {
   // previous one (several unlocks close together each get theirs).
   private playing = new Set<HTMLAudioElement>();
   private cache = new Map<string, string>(); // source -> data: URI
+  private lengths = new Map<string, number>(); // source -> length in ms
 
   /** Warm the cache for both configured slots so playback is instant. */
   preloadEnabled(): void {
@@ -35,6 +36,7 @@ export class SoundPlayer {
       const res = await call<[string], SoundDataRes>('read_sound_data_uri', source);
       if (res?.ok && res.uri) {
         this.cache.set(source, res.uri);
+        await this.measure(source, res.uri);
         return res.uri;
       }
       console.warn(`[achievement-toasts] could not load sound "${source}": ${res?.error}`);
@@ -42,6 +44,43 @@ export class SoundPlayer {
       console.error('[achievement-toasts] backend read_sound_data_uri failed', e);
     }
     return undefined;
+  }
+
+  /** How long a slot's sound plays, in ms (0 = off, silent, or not loaded yet). A
+   *  toast never leaves before its sound has finished (see overlay.ts). */
+  lengthMs(slot?: SoundSlot): number {
+    if (!slot || !slot.enabled || !slot.path || !(effectiveVolume(slot.volume) > 0)) return 0;
+    return this.lengths.get(slot.path) || 0;
+  }
+
+  /** Load a slot's sound (if needed) and return its length in ms. */
+  async loadLength(slot?: SoundSlot): Promise<number> {
+    if (!slot || !slot.enabled || !slot.path) return 0;
+    if (!this.lengths.has(slot.path)) await this.preload(slot.path);
+    return this.lengthMs(slot);
+  }
+
+  /** Read a sound's length from its metadata (no playback). */
+  private measure(source: string, uri: string): Promise<void> {
+    return new Promise<void>((resolve) => {
+      let done = false;
+      const finish = (ms?: number) => {
+        if (done) return;
+        done = true;
+        if (ms && isFinite(ms) && ms > 0) this.lengths.set(source, Math.round(ms));
+        resolve();
+      };
+      try {
+        const a = new Audio();
+        a.preload = 'metadata';
+        a.addEventListener('loadedmetadata', () => finish(a.duration * 1000));
+        a.addEventListener('error', () => finish());
+        setTimeout(() => finish(), 2000);
+        a.src = uri;
+      } catch {
+        finish();
+      }
+    });
   }
 
   /** Play the sound for a tier. Does nothing if that slot is disabled/empty. */
@@ -90,5 +129,6 @@ export class SoundPlayer {
     this.playing.forEach((a) => { try { a.pause(); } catch { /* ignore */ } });
     this.playing.clear();
     this.cache.clear();
+    this.lengths.clear();
   }
 }
