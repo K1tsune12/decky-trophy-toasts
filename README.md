@@ -42,9 +42,10 @@ completely different. 🦊
 - 🧊 **Frosted glass over the game** — with *Glass* on, gamescope blurs the game behind the card (and a
   small, steady margin around it) while the toast is up, so the glow keeps its full size without the
   blur flickering along with it. Most visible with a lower background opacity.
-- 📏 **Size & screens** — a size control for the over-game toast, and automatic scaling by the real
+- 📏 **Size & screens** — width and height (0 = fits the text; taller centers the text and grows the
+  icon), a size control for the over-game toast, and automatic scaling by the real
   output resolution so it keeps the same relative size on a dock or a TV.
-- 💬 **Description (optional)** — show the achievement's description under its name (up to 3 lines);
+- 💬 **Description (optional)** — show the achievement's description under its name (up to 4 lines);
   the icon grows with it and stays square.
 - 🔊 **Sounds** — separate, configurable sounds for common and rare (bundled sounds or your own files),
   with per-sound and master volume. If our sound cannot play (file missing or unreadable, or no sound
@@ -53,11 +54,11 @@ completely different. 🦊
   only this one shows. No doubled popup or sound. If the over-game overlay can't run on a system,
   Steam's own toast is left on, so an unlock is never missed.
 - 📝 **Full name, always** — long names wrap to as many lines as needed; the toast sizes to fit.
-  Adjustable on-screen duration.
+  Adjustable on-screen duration; a toast never leaves before its sound has finished.
 - 🧱 **Several unlocks at once** — **stacked** on screen together (below or above the previous one, or
   automatic by position) without ever covering each other, or **one at a time** in the same spot. Up to
   3 on screen at once (you pick); the rest wait and show as the next group once the screen is clear.
-  Each toast of a burst lasts the seconds you pick, the last one too.
+  Each toast of a burst lasts the seconds you pick, the last one too, but never ends before its sound.
 - 🌍 **Languages** — English and Brazilian Portuguese, following the system language by default.
 
 > ℹ️ **Works offline.** The display fonts ship inside the plugin (SIL OFL, see `assets/fonts/OFL.txt`) —
