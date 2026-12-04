@@ -299,10 +299,11 @@ async function renderCardInner(data: ToastData, opts: ToastOptions): Promise<Car
  *  serialized card. A couple of passes: a bigger icon narrows the text. */
 function fitIcon(host: HTMLElement, data: ToastData, opts: ToastOptions): void {
   const floor = iconFitFloor(opts.layout, opts.minHeight);
-  if ((!(opts.showDescription && data.description) && !floor) || opts.layout === 'centered') return;
+  const [min, base] = iconFitRange(opts.layout);
+  // Same rule as the renderer: a Height below the natural size leaves the icon alone.
+  if ((!(opts.showDescription && data.description) && !(floor > min)) || opts.layout === 'centered') return;
   const txt = host.querySelector('.txt') as HTMLElement | null;
   if (!txt) return;
-  const [min, base] = iconFitRange(opts.layout);
   const max = Math.max(base, iconFitMax(min, floor));
   let last = 0;
   for (let i = 0; i < 4; i++) {
@@ -374,7 +375,7 @@ const queue: QueueItem[] = [];
 let processing = false;
 // The toast on screen right now: when it came up, when it should leave, and the
 // earliest it may leave (its sound has finished).
-let current: { shownAt: number; endAt: number; minEnd: number } | null = null;
+let current: { shownAt: number; endAt: number; minEnd: number; onShow?: () => void } | null = null;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const dlog = (msg: string) => { if (getSettings().debug) console.log(`[trophy-toasts] ${msg}`); };
 const EXIT_MS = 340;           // the helper's exit animation (CSS kf_out)
@@ -408,7 +409,7 @@ async function processQueue(): Promise<void> {
           if (onShow) setTimeout(() => { try { onShow(); } catch { /* ignore */ } }, HELPER_STARTUP_MS);
           const shownAt = Date.now() + HELPER_STARTUP_MS;
           const natural = shownAt + Math.max(2000, item.opts.durationMs);
-          current = { shownAt, endAt: natural, minEnd: shownAt + (item.opts.soundMs || 0) };
+          current = { shownAt, endAt: natural, minEnd: shownAt + (item.opts.soundMs || 0), onShow };
           shortenForQueue();
           let checked = false;
           while (current && Date.now() < current.endAt) {
@@ -462,7 +463,7 @@ const STACK_EDGE = 8;                       // a stack keeps this far from the s
 // card gets its own entrance and its own sound (all at once, the sounds pile up).
 const STACK_STAGGER_MS = 1200;
 interface StackItem extends QueueItem { card?: Card | null; waitLogged?: boolean; }
-interface OnScreen { id: string; h: number; shownAt: number; endAt: number; natural: number; minEnd: number; leaving: number; }
+interface OnScreen { id: string; h: number; shownAt: number; endAt: number; natural: number; minEnd: number; leaving: number; onShow?: () => void; }
 const stackQueue: StackItem[] = [];
 const onScreen: OnScreen[] = [];
 let stacking = false;
@@ -510,6 +511,20 @@ function shortenOnScreen(secs: number): void {
     const end = Math.max(c.shownAt + secs * 1000, now + 150, c.minEnd);
     if (end < c.endAt) c.endAt = end;
   }
+}
+
+/** The toast whose `onShow` this is could not play its own sound (Steam's played
+ *  instead): it no longer waits for that sound, and goes back to `baseMs` (its
+ *  duration before the sound stretched it), or the queue cut. */
+export function releaseSoundFloor(onShow: () => void, baseMs: number): void {
+  const now = Date.now();
+  const back = (c: { shownAt: number; endAt: number; minEnd: number }) => {
+    c.minEnd = 0;
+    c.endAt = Math.max(now + 150, Math.min(c.endAt, c.shownAt + Math.max(2000, baseMs)));
+  };
+  if (current && current.onShow === onShow) { back(current); shortenForQueue(); }
+  for (const c of onScreen) if (!c.leaving && c.onShow === onShow) back(c);
+  shortenStack();
 }
 
 /** Cards waiting for room: shorten the ones on screen, oldest first. */
@@ -601,7 +616,7 @@ async function showStacked(item: StackItem, card: Card, size: { w: number; h: nu
   const onShow = opts.onShow;
   if (onShow) setTimeout(() => { try { onShow(); } catch { /* ignore */ } }, delay);
   const shownAt = Date.now() + delay;
-  onScreen.push({ id, h: size.h, shownAt, endAt: shownAt + dur, natural: shownAt + dur, minEnd: shownAt + (opts.soundMs || 0), leaving: 0 });
+  onScreen.push({ id, h: size.h, shownAt, endAt: shownAt + dur, natural: shownAt + dur, minEnd: shownAt + (opts.soundMs || 0), leaving: 0, onShow });
   groupSize++;
   dlog(`stack: shown ${id} for ${dur} ms (group ${groupSize}, ${onScreen.length} on screen)`);
   overlayHealthy = true;

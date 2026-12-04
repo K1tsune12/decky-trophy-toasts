@@ -10,7 +10,7 @@
 
 import { rarityLine, t } from './i18n';
 import { ensureFont, fetchWithTimeout, prewarmIcons, rarityFromDisk, rarityToDisk } from './offline';
-import { checkOverlay, clearOverlayQueue, enqueueOverlay, isOverlayHealthy, overlayDebug, refreshDisplay, renderCardDebug } from './overlay';
+import { checkOverlay, clearOverlayQueue, enqueueOverlay, isOverlayHealthy, overlayDebug, refreshDisplay, releaseSoundFloor, renderCardDebug } from './overlay';
 import { buildOpts, resolveLook } from './presets';
 import { AchSettings, getSettings, saveSettings } from './settings';
 import { SoundPlayer } from './sound';
@@ -352,7 +352,8 @@ export class AchievementWatcher {
     if (!rare && !s.showForCommon) { this.soundFallback(); return; }
 
     const data = this.toData(ach.name, ach.icon, pct, ach.desc, rare);
-    await this.sound.loadLength(resolveLook(s, rare, appid).sound);   // usually cached already
+    // "Last until its sound ends" needs the sound's length (usually cached already).
+    if (rare ? s.untilSoundEndsRare : s.untilSoundEndsCommon) await this.sound.loadLength(resolveLook(s, rare, appid).sound);
     const opts = this.opts(rare, s, appid);
     // Queue for the over-game overlay (composites above the running game); multiple
     // unlocks play one at a time, in order. If the overlay can't show it, fall back to
@@ -413,6 +414,7 @@ export class AchievementWatcher {
     // The resolved look carries the sound too, so a per-game preset can use its own.
     const look = resolveLook(s, rare, appid);
     const o = buildOpts(s, rare, look);
+    const baseMs = o.durationMs;
     // "Last until its sound ends": the toast stays at least as long as its sound
     // plays (alone or in a queue). Off: the duration in seconds rules.
     const soundMs = (rare ? s.untilSoundEndsRare : s.untilSoundEndsCommon) ? this.sound.lengthMs(look.sound) : 0;
@@ -420,9 +422,14 @@ export class AchievementWatcher {
       o.soundMs = soundMs;
       o.durationMs = Math.max(o.durationMs, soundMs);
     }
-    o.onShow = () => {
-      void this.sound.playValue(look.sound).then((ok) => { if (ok) this.soundDone(); else this.soundFallback(); });
+    const show = () => {
+      void this.sound.playValue(look.sound).then((ok) => {
+        if (ok) { this.soundDone(); return; }
+        if (soundMs > 0) releaseSoundFloor(show, baseMs);   // Steam's sound plays instead
+        this.soundFallback();
+      });
     };
+    o.onShow = show;
     return o;
   }
 
@@ -465,7 +472,8 @@ export class AchievementWatcher {
     const data = this.toData(name, undefined, pct, rare ? t('toast.sampleDescRare') : t('toast.sampleDescCommon'));
     // Use the running game's profile (if any) so per-game looks/sounds can be tested.
     const appid = this.activeAppId() || undefined;
-    void this.sound.loadLength(resolveLook(s, rare, appid).sound).then(() => {
+    const needLength = rare ? s.untilSoundEndsRare : s.untilSoundEndsCommon;
+    void (needLength ? this.sound.loadLength(resolveLook(s, rare, appid).sound) : Promise.resolve(0)).then(() => {
       const opts = this.opts(rare, s, appid);
       enqueueOverlay(data, opts, () => { void ensureFont(opts.font).then(() => this.toast.show(data, opts)); });
     });

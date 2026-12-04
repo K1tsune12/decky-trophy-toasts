@@ -261,8 +261,10 @@ function buildParts(data: ToastData, opts: ToastOptions, opaque = false, isStati
   // share of the card as without it) instead of sitting small in the top corner.
   // A minimum height (the Height setting) makes the card taller: the text stays
   // centered and the icon grows with the card, like with a description.
+  // A Height below the card's natural size changes nothing (the icon keeps its size).
   const minH = Math.max(0, Math.round(Number(opts.minHeight) || 0));
-  const grow = (!!descHtml || minH > 0) && lay.dir === 'row';
+  const fitFloor = iconFitFloor(opts.layout, minH);
+  const grow = (!!descHtml || fitFloor > lay.iconSize) && lay.dir === 'row';
 
   // Icon wrapper; stamp + shockwave are entrance one-shots on it.
   const iconFxCss =
@@ -397,7 +399,7 @@ function buildParts(data: ToastData, opts: ToastOptions, opaque = false, isStati
   ${grow ? `.ic{width:var(--ics,${lay.iconSize}px)!important;height:var(--ics,${lay.iconSize}px)!important;}.ic.ph{font-size:calc(var(--ics,${lay.iconSize}px) * .58)!important;}` : ''}
   .txt{display:flex;flex-direction:column;gap:2px;min-width:0;text-align:${lay.textAlign};${lay.dir === 'column' ? 'align-items:center;' : ''}}
   .eb{display:flex;align-items:center;${lay.dir === 'column' ? 'justify-content:center;' : ''}min-width:0;font-size:${lay.eyebrowPx}px;font-weight:700;letter-spacing:2px;text-transform:uppercase;${eyebrowStyle}}
-  .ebt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;}
+  .ebt{min-width:0;overflow-wrap:anywhere;}
   .badge{display:inline-block;flex:0 0 auto;margin-left:8px;padding:1px 7px;font-size:10px;font-weight:800;letter-spacing:1px;border-radius:2px;color:#15100a;background:linear-gradient(90deg,${accA},${accB});vertical-align:middle;}
   .nm{font-size:${lay.namePx}px;font-weight:800;color:${theme.nameColor};line-height:1.2;word-break:break-word;text-shadow:0 1px 2px rgba(0,0,0,0.8),0 0 6px rgba(0,0,0,0.5);}
   .desc{font-size:${lay.rarityPx}px;font-weight:500;color:${theme.nameColor};opacity:.82;line-height:1.25;margin-top:1px;word-break:break-word;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden;}
@@ -423,7 +425,7 @@ function buildParts(data: ToastData, opts: ToastOptions, opaque = false, isStati
       </div>
     </div>
     ${glowlineEl}
-  </div></div>${grow ? iconFitScript(lay.iconSize, iconFitMax(lay.iconSize, iconFitFloor(opts.layout, minH)), iconFitFloor(opts.layout, minH)) : ''}`;
+  </div></div>${grow ? iconFitScript(lay.iconSize, iconFitMax(lay.iconSize, fitFloor), fitFloor) : ''}`;
   return { fontImp, style, body };
 }
 
