@@ -54,11 +54,11 @@ completely different. 🦊
   only this one shows. No doubled popup or sound. If the over-game overlay can't run on a system,
   Steam's own toast is left on, so an unlock is never missed.
 - 📝 **Full name, always** — long names wrap to as many lines as needed; the toast sizes to fit.
-  Adjustable on-screen duration; a toast never leaves before its sound has finished.
+  Adjustable on-screen duration, and an option to keep the toast up until its sound has finished.
 - 🧱 **Several unlocks at once** — **stacked** on screen together (below or above the previous one, or
   automatic by position) without ever covering each other, or **one at a time** in the same spot. Up to
   3 on screen at once (you pick); the rest wait and show as the next group once the screen is clear.
-  Each toast of a burst lasts the seconds you pick, the last one too, but never ends before its sound.
+  Each toast of a burst lasts the seconds you pick, the last one too.
 - 🌍 **Languages** — English and Brazilian Portuguese, following the system language by default.
 
 > ℹ️ **Works offline.** The display fonts ship inside the plugin (SIL OFL, see `assets/fonts/OFL.txt`) —

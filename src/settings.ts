@@ -35,6 +35,10 @@ export interface AchSettings {
   durationCommonMs: number;
   /** How long a rare toast stays on screen, milliseconds (match it to your rare sound). */
   durationRareMs: number;
+  /** Keep a common / rare toast up until its sound has finished, even past its
+   *  duration or a queue cut (off = the duration in seconds rules). */
+  untilSoundEndsCommon: boolean;
+  untilSoundEndsRare: boolean;
   /** Toast width in logical px (height adapts to content). */
   width: number;
   /** Minimum card height in logical px (0 = fits the text). */
@@ -125,6 +129,8 @@ export const DEFAULT_SETTINGS: AchSettings = {
   rareThreshold: 10,
   durationCommonMs: 10000,
   durationRareMs: 11000,
+  untilSoundEndsCommon: false,
+  untilSoundEndsRare: false,
   width: 500,
   minHeight: 0,
   overlayScale: 100,

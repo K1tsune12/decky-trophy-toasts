@@ -413,8 +413,9 @@ export class AchievementWatcher {
     // The resolved look carries the sound too, so a per-game preset can use its own.
     const look = resolveLook(s, rare, appid);
     const o = buildOpts(s, rare, look);
-    // The toast stays at least as long as its sound plays (alone or in a queue).
-    const soundMs = this.sound.lengthMs(look.sound);
+    // "Last until its sound ends": the toast stays at least as long as its sound
+    // plays (alone or in a queue). Off: the duration in seconds rules.
+    const soundMs = (rare ? s.untilSoundEndsRare : s.untilSoundEndsCommon) ? this.sound.lengthMs(look.sound) : 0;
     if (soundMs > 0) {
       o.soundMs = soundMs;
       o.durationMs = Math.max(o.durationMs, soundMs);

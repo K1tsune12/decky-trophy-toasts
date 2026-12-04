@@ -272,6 +272,11 @@ export function TrophyStudio() {
             onChange={(v) => update(rareTier ? { durationRareMs: v * 1000 } : { durationCommonMs: v * 1000 })}
           />
         </PanelSectionRow>
+        <PanelSectionRow>
+          <ToggleField label={t('behavior.untilSound')} description={t('behavior.untilSoundDesc')} disabled={!s.enabled}
+            checked={rareTier ? s.untilSoundEndsRare : s.untilSoundEndsCommon}
+            onChange={(v) => update(rareTier ? { untilSoundEndsRare: v } : { untilSoundEndsCommon: v })} />
+        </PanelSectionRow>
       </PanelSection>
 
       <PanelSection title={`${t('sounds.title')} — ${tierName}`}>
