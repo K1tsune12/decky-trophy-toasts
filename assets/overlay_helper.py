@@ -1508,24 +1508,27 @@ def load_card(a, screen_w, screen_h):
 
     SHOCK_T = EASE_OUT
 
+    # The ring starts once the card's entrance is over (CSS: delay = entrance + .15s).
+    SHOCK_DELAY = (ENTRANCES.get(anim_id, ENTRANCES["slide-down"])[0] if enter_on else 0) + 150
+
     def fx_shockwave(el, cr):
-        # CSS .icwrap::after: the icon box, border 2px accA (inside the box), radius
-        # min(radius,8); shock .8s ease-out .2s both: opacity .7 -> 0, scale 1 -> 1.8.
+        # CSS ring: the icon box, border 3px accA (inside the box), radius min(radius,8);
+        # shock 1.1s ease-out <entrance+.15s> both: opacity .9 -> 0, scale 1 -> 2.
         ix, iy, isz = icon_box
         if isz <= 0:
             return
-        p = prog(el, 800, 200)
+        p = prog(el, 1100, SHOCK_DELAY)
         if p <= 0.0 or p >= 1.0:
             return
-        op = kf(p, [(0, 0.7), (1, 0.0)], SHOCK_T)
-        sc = kf(p, [(0, 1.0), (1, 1.8)], SHOCK_T) * icon_scale(el)   # child of .icwrap
+        op = kf(p, [(0, 0.9), (1, 0.0)], SHOCK_T)
+        sc = kf(p, [(0, 1.0), (1, 2.0)], SHOCK_T) * icon_scale(el)   # child of .icwrap
         cx, cy = ix + isz / 2.0, iy + isz / 2.0
         cr.save()
         cr.translate(cx, cy)
         cr.scale(sc, sc)
         cr.translate(-cx, -cy)
         _rrect_path(cr, ix + S, iy + S, isz - 2 * S, isz - 2 * S, max(0.0, icon_r - S))
-        cr.set_line_width(2.0 * S)
+        cr.set_line_width(3.0 * S)
         cr.set_source_rgba(accent[0], accent[1], accent[2], op)
         cr.stroke()
         cr.restore()

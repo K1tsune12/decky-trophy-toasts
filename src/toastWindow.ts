@@ -153,7 +153,7 @@ function reAlphaBg(cardBg: string, alpha: number): string {
   return cardBg.replace(/rgba\(([^,]+),([^,]+),([^,]+),[^)]+\)/g, (_m, r, g, b) => `rgba(${r},${g},${b},${a})`);
 }
 
-function buildParts(data: ToastData, opts: ToastOptions, opaque = false, isStatic = false): { fontImp: string; style: string; body: string } {
+function buildParts(data: ToastData, opts: ToastOptions, opaque = false, isStatic = false, docScripts = false): { fontImp: string; style: string; body: string } {
   const rare = opts.rare;
   const theme = getTheme(opts.themeId);
   const [accA, accB] = resolveAccent(theme, opts.accentId);
@@ -266,11 +266,22 @@ function buildParts(data: ToastData, opts: ToastOptions, opaque = false, isStati
   const fitFloor = iconFitFloor(opts.layout, minH);
   const grow = (!!descHtml || fitFloor > lay.iconSize) && lay.dir === 'row';
 
-  // Icon wrapper; stamp + shockwave are entrance one-shots on it.
+  // Icon wrapper; stamp + shockwave are entrance one-shots on it. The shockwave waits
+  // for the card's entrance to finish (during it the card is still faint, so a ring
+  // played then was barely seen); the over-game helper draws the same timing.
+  const shockDelay = Math.round(((parseFloat(anim.timing) || 0.5) + 0.15) * 100) / 100;
+  const shockKf = `@keyframes shock{0%{opacity:0;transform:scale(1);}1%{opacity:.9;transform:scale(1);}100%{opacity:0;transform:scale(2);}}`;
+  const shockLook = `border-radius:${r8}px;border:3px solid ${accA};opacity:0;pointer-events:none;animation:shock 1.1s ease-out ${shockDelay}s both;`;
+  // In a real document (toast window, preview) the ring lives outside .card, which
+  // clips its contents, and a small script lays it over the icon so it can grow past
+  // the card's edge. Without scripts (captures) it stays on the icon, inside the card.
+  const ringOut = has('shockwave') && docScripts && !isStatic;
   const iconFxCss =
     `.icwrap{position:relative;flex:0 0 auto;display:inline-flex;${lay.dir === 'row' ? 'align-self:center;' : ''}${has('stamp') ? 'animation:icstamp .55s cubic-bezier(.2,1.5,.45,1) .08s both;' : ''}}` +
     (has('stamp') ? '@keyframes icstamp{0%{opacity:0;transform:scale(.4);}60%{transform:scale(1.12);}100%{opacity:1;transform:scale(1);}}' : '') +
-    (has('shockwave') ? `.icwrap::after{content:"";position:absolute;inset:0;border-radius:${r8}px;border:2px solid ${accA};opacity:0;pointer-events:none;animation:shock .8s ease-out .2s both;}@keyframes shock{0%{opacity:.7;transform:scale(1);}100%{opacity:0;transform:scale(1.8);}}` : '');
+    (ringOut
+      ? `.icfx{position:absolute;top:0;left:0;width:100%;height:100%;z-index:6;pointer-events:none;overflow:visible;animation:kf_${anim.id} ${anim.timing} both;}.icshock{position:absolute;left:0;top:0;width:0;height:0;box-sizing:border-box;visibility:hidden;${shockLook}}${shockKf}`
+      : has('shockwave') ? `.icwrap::after{content:"";position:absolute;inset:0;box-sizing:border-box;${shockLook}}${shockKf}` : '');
 
   let fxCss = '';
   let fxEls = '';
@@ -425,9 +436,13 @@ function buildParts(data: ToastData, opts: ToastOptions, opaque = false, isStati
       </div>
     </div>
     ${glowlineEl}
-  </div></div>${grow ? iconFitScript(lay.iconSize, iconFitMax(lay.iconSize, fitFloor), fitFloor) : ''}`;
+    ${ringOut ? '<div class="icfx"><div class="icshock"></div></div>' : ''}
+  </div></div>${grow ? iconFitScript(lay.iconSize, iconFitMax(lay.iconSize, fitFloor), fitFloor) : ''}${ringOut ? RING_SCRIPT : ''}`;
   return { fontImp, style, body };
 }
+
+/** Lays the shockwave ring (outside .card) over the icon, in .cardwrap's layout px. */
+const RING_SCRIPT = `<script>(function(){var w=document.querySelector('.cardwrap'),r=document.querySelector('.icshock'),ic=document.querySelector('.icwrap');if(!w||!r||!ic)return;function fit(){var x=0,y=0,el=ic;while(el&&el!==w){x+=el.offsetLeft+(el!==ic?el.clientLeft:0);y+=el.offsetTop+(el!==ic?el.clientTop:0);el=el.offsetParent;}if(el!==w)return;r.style.left=x+'px';r.style.top=y+'px';r.style.width=ic.offsetWidth+'px';r.style.height=ic.offsetHeight+'px';r.style.visibility='visible';}fit();try{new ResizeObserver(fit).observe(w);new ResizeObserver(fit).observe(ic);}catch(e){}})();</script>`;
 
 /** With a description the card is taller: keep the icon square and as tall as the
  *  text block (clamped), so it fills the same share of the card as without one.
@@ -462,13 +477,13 @@ const DOC_RESET = 'html,body{margin:0;padding:0;width:100%;min-height:100%;overf
 
 /** Full HTML document for the popup window / preview iframe. */
 export function renderToastHtml(data: ToastData, opts: ToastOptions): string {
-  const { fontImp, style, body } = buildParts(data, opts);
+  const { fontImp, style, body } = buildParts(data, opts, false, false, true);
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${fontImp}${DOC_RESET}html,body{background:transparent!important;}${style}</style></head><body>${body}</body></html>`;
 }
 
 /** In-panel preview: same card on a dark backdrop so translucent themes read. */
 export function renderPreviewHtml(data: ToastData, opts: ToastOptions): string {
-  const { fontImp, style, body } = buildParts(data, opts);
+  const { fontImp, style, body } = buildParts(data, opts, false, false, true);
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${fontImp}${DOC_RESET}html,body{background:linear-gradient(135deg,#1b1d22,#0c0d10)!important;}${style}</style></head><body>${body}</body></html>`;
 }
 
