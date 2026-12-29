@@ -1,6 +1,6 @@
 {
   "name": "decky-trophy-toasts",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "description": "Big, animated achievement-unlock toasts for the Steam Deck, with themes, effects and extra flair for rare achievements",
   "type": "module",
   "scripts": {
@@ -14,12 +14,14 @@
     "notifications",
     "achievements"
   ],
+  "repository": "https://github.com/K1tsune12/decky-trophy-toasts",
   "license": "BSD-3-Clause",
   "devDependencies": {
     "@decky/rollup": "^1.0.1",
     "@decky/ui": "^4.9.0",
     "@types/react": "18.3.3",
     "@types/react-dom": "18.3.0",
+    "rollup": "^4.68.7",
     "shx": "^0.3.4",
     "typescript": "^5.5.4"
   },
