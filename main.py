@@ -128,6 +128,11 @@ _OVERLAY_PNG = os.path.join(os.environ.get("DECKY_PLUGIN_RUNTIME_DIR") or "/tmp"
 _MAX_PNG_BYTES = 6 * 1024 * 1024  # 6 MiB
 # Stacked mode: card specs + sheets for the running helper (see stack_overlay).
 _STACK_DIR = os.path.join(os.path.dirname(_OVERLAY_PNG), "stack")
+# A busy system (a game loading, a mission ending) can keep the helper from starting or
+# from reading a new card for seconds. It is waited for, never replaced while it is only
+# slow: replacing it threw away the cards it had not shown yet.
+_HELPER_START_S = 10.0   # from launch to its first frame
+_HELPER_READ_S = 6.0     # for a running helper to take one more card
 
 
 def _builtin_path(sound_id: str):
@@ -304,6 +309,48 @@ class Plugin:
             stderr=subprocess.DEVNULL, start_new_session=True,
         )
 
+    def _new_receipt(self, name):
+        """A file the helper removes once its first frame is drawn ("" = cannot tell)."""
+        try:
+            os.makedirs(_STACK_DIR, exist_ok=True)
+            os.chmod(_STACK_DIR, 0o777)  # the helper (deck user) deletes what it reads
+            path = os.path.join(_STACK_DIR, name + ".up")
+            with open(path, "w", encoding="utf-8") as file:
+                file.write("1")
+            os.chmod(path, 0o666)
+            return path
+        except OSError:
+            return ""
+
+    async def _wait_gone(self, proc, path, seconds):
+        """Wait for the helper to remove `path`: "done", "dead" (it exited first) or
+        "slow" (still running, but the time is up)."""
+        end = time.monotonic() + seconds
+        while True:
+            if not os.path.exists(path):
+                return "done"
+            if proc.poll() is not None:
+                return "done" if not os.path.exists(path) else "dead"
+            if time.monotonic() >= end:
+                return "slow"
+            await asyncio.sleep(0.03)
+
+    async def _wait_up(self, proc, receipt):
+        """After a launch: wait for the first frame. Returns the launch's result; "up"
+        = the card is on screen now, so its sound and its time start now."""
+        if not receipt:
+            return {"ok": True, "launched": True, "up": False}
+        state = await self._wait_gone(proc, receipt, _HELPER_START_S)
+        try:
+            os.remove(receipt)
+        except OSError:
+            pass
+        if state == "dead":
+            return {"ok": False, "error": "overlay helper exited before showing the card"}
+        if state == "slow":
+            decky.logger.warning("overlay helper: no first frame after %.0f s", _HELPER_START_S)
+        return {"ok": True, "launched": True, "up": state == "done"}
+
     def _kill_overlay(self):
         """Stop a running overlay helper (and any stray ones)."""
         proc = getattr(self, "_overlay_proc", None)
@@ -353,9 +400,13 @@ class Plugin:
                 "--auto-scale", "1" if auto_scale else "0",
                 "--offset-x", str(int(offset_x or 0)), "--offset-y", str(int(offset_y or 0)),
             ]
-            self._overlay_proc = self._launch_helper(args_list)
+            receipt = self._new_receipt("single")
+            if receipt:
+                args_list += ["--receipt", receipt]
+            proc = self._launch_helper(args_list)
+            self._overlay_proc = proc
             self._overlay_stack = False
-            return {"ok": True}
+            return await self._wait_up(proc, receipt)
         except Exception as err:  # pylint: disable=broad-except
             decky.logger.exception("show_overlay failed")
             return {"ok": False, "error": str(err)}
@@ -378,9 +429,9 @@ class Plugin:
 
         One helper keeps running and picks up every card dropped into _STACK_DIR (a
         spec file it deletes once read). If no helper is running, or the one running
-        does not pick the card up in time (it was just leaving), a new one starts.
-        Returns {"ok", "launched"}: launched = a new helper had to start (slower to
-        show the first frame)."""
+        leaves (or hangs) without picking the card up, a new one starts.
+        Returns once the card is up: {"ok", "launched", "up"}; launched = a new helper
+        had to start, up = its first frame has been drawn."""
         try:
             if not os.path.isfile(_HELPER):
                 return {"ok": False, "error": "overlay helper missing"}
@@ -409,12 +460,11 @@ class Plugin:
 
             proc = getattr(self, "_overlay_proc", None)
             if getattr(self, "_overlay_stack", False) and proc is not None and proc.poll() is None:
-                for _ in range(20):                   # up to ~1 s for the receipt
-                    await asyncio.sleep(0.05)
-                    if not os.path.exists(spec_path):
-                        return {"ok": True, "launched": False}
-                    if proc.poll() is not None:
-                        break
+                state = await self._wait_gone(proc, spec_path, _HELPER_READ_S)
+                if state == "done":
+                    return {"ok": True, "launched": False, "up": True}
+                if state == "slow":
+                    decky.logger.warning("overlay helper hung: starting a new one")
             # Start a fresh stack helper; it takes every spec in the folder, this one too.
             self._kill_overlay()
             for name in os.listdir(_STACK_DIR):       # leftovers of an earlier run
@@ -423,11 +473,21 @@ class Plugin:
                         os.remove(os.path.join(_STACK_DIR, name))
                     except OSError:
                         pass
-            self._overlay_proc = self._launch_helper([
-                "--stack", _STACK_DIR, "--anchor", spec["anchor"], "--margin", str(int(margin)),
-            ])
+            args_list = ["--stack", _STACK_DIR, "--anchor", spec["anchor"], "--margin", str(int(margin))]
+            receipt = self._new_receipt(cid)
+            if receipt:
+                args_list += ["--receipt", receipt]
+            proc = self._launch_helper(args_list)
+            self._overlay_proc = proc
             self._overlay_stack = True
-            return {"ok": True, "launched": True}
+            res = await self._wait_up(proc, receipt)
+            if not res["ok"]:
+                for path in (spec_path, png_path):    # shown another way: not again later
+                    try:
+                        os.remove(path)
+                    except OSError:
+                        pass
+            return res
         except Exception as err:  # pylint: disable=broad-except
             decky.logger.exception("stack_overlay failed")
             return {"ok": False, "error": str(err)}

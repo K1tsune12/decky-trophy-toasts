@@ -141,6 +141,8 @@ def parse_args():
     p.add_argument("--stack", default="",
                    help="live stack: keep running and also show the cards (<id>.json specs) the "
                         "backend drops into this folder, one below the other")
+    p.add_argument("--receipt", default="",
+                   help="file to remove once the first frame is drawn: tells the backend the card is up")
     p.add_argument("--dump-dir", default="", help="test harness: write frames here and exit")
     p.add_argument("--dump-times", default="", help="comma-separated ms for --dump-dir")
     return p.parse_args()
@@ -2082,6 +2084,7 @@ def main():
     log("screen=%dx%d anchor=%s" % (screen_w, screen_h, state["anchor"]))
 
     mirror = {"m": None}
+    receipt = {"path": args.receipt}
 
     def on_draw(_widget, cr):
         cr.set_operator(cairo.OPERATOR_SOURCE)        # clear to transparent
@@ -2093,6 +2096,13 @@ def main():
         for e in cards:
             if e["y"] is not None:
                 e["c"].render_at(cr, card_el(e, now), e["x"], e["y"])
+        if receipt["path"]:
+            try:
+                os.remove(receipt["path"])
+            except OSError:
+                pass
+            receipt["path"] = ""
+            log("first frame drawn")
         return False
 
     win.connect("draw", on_draw)

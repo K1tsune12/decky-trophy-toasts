@@ -354,7 +354,9 @@ function displaySize(w: number, h: number, scalePct?: number): { w: number; h: n
   return { w: dispW, h: Math.round(h * s) };
 }
 
-async function pushOverlay(card: Card, opts: ToastOptions): Promise<boolean> {
+/** Show one card over the game. Returns how long from now until it is on screen, or
+ *  null when it could not be shown. */
+async function pushOverlay(card: Card, opts: ToastOptions): Promise<number | null> {
   const pl = placeOf(opts);
   const size = displaySize(card.w, card.h, opts.overlayScale);
   const res: any = await call(
@@ -364,9 +366,9 @@ async function pushOverlay(card: Card, opts: ToastOptions): Promise<boolean> {
   );
   if (res && res.ok === false) {
     console.error('[trophy-toasts] show_overlay backend error', res.error);
-    return false;
+    return null;
   }
-  return true;
+  return res?.up ? UP_MS : HELPER_STARTUP_MS;
 }
 
 // --- Queue: multiple unlocks show one after another, in order ---------------
@@ -379,9 +381,11 @@ let current: { shownAt: number; endAt: number; minEnd: number; onShow?: () => vo
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const dlog = (msg: string) => { if (getSettings().debug) console.log(`[trophy-toasts] ${msg}`); };
 const EXIT_MS = 340;           // the helper's exit animation (CSS kf_out)
-// From launch to the helper's first frame on screen (python + GTK start-up, measured
-// on a Deck). The sound and the queue clock start then, not at launch.
+// The sound and the queue clock start with the helper's first frame, not at launch. The
+// backend answers once that frame is drawn (`up`); when it cannot tell, this is the usual
+// start-up (python + GTK, measured on a Deck).
 const HELPER_STARTUP_MS = 400;
+const UP_MS = 30;
 
 /** With more unlocks waiting, cut the on-screen toast down to the user's
  *  "seconds per toast in a queue" (never below what it has already shown, and never
@@ -403,11 +407,12 @@ async function processQueue(): Promise<void> {
       let shown = false;
       try {
         const card = await renderCard(item.data, item.opts);
-        if (card && (await pushOverlay(card, item.opts))) {
+        const delay = card ? await pushOverlay(card, item.opts) : null;
+        if (delay !== null) {
           shown = true;
           const onShow = item.opts.onShow;
-          if (onShow) setTimeout(() => { try { onShow(); } catch { /* ignore */ } }, HELPER_STARTUP_MS);
-          const shownAt = Date.now() + HELPER_STARTUP_MS;
+          if (onShow) setTimeout(() => { try { onShow(); } catch { /* ignore */ } }, delay);
+          const shownAt = Date.now() + delay;
           const natural = shownAt + Math.max(2000, item.opts.durationMs);
           current = { shownAt, endAt: natural, minEnd: shownAt + (item.opts.soundMs || 0), onShow };
           shortenForQueue();
@@ -609,9 +614,8 @@ async function showStacked(item: StackItem, card: Card, size: { w: number; h: nu
     try { item.onFail?.(); } catch { /* ignore */ }
     return;
   }
-  // A helper that had to start takes a moment to put up its first frame; one that
-  // was running already shows the card by the time the call returns.
-  const delay = res.launched ? HELPER_STARTUP_MS : 30;
+  // The call returns once the card is up, however long the helper took to get there.
+  const delay = res.launched && !res.up ? HELPER_STARTUP_MS : UP_MS;
   lastStackedAt = Date.now() + delay;
   const onShow = opts.onShow;
   if (onShow) setTimeout(() => { try { onShow(); } catch { /* ignore */ } }, delay);
@@ -692,7 +696,7 @@ export async function overlayDebug(data: ToastData, opts: ToastOptions): Promise
     out.display = `${size.w}x${size.h}`;
     out.pngLen = card.png.length;
     out.stage = 'call';
-    out.ok = await pushOverlay(card, opts);
+    out.ok = (await pushOverlay(card, opts)) !== null;
     return out;
   } catch (e: any) {
     out.ok = false;
